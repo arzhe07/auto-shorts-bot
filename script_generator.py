@@ -29,6 +29,15 @@ class ViralSegment(BaseModel):
 
 class ViralStoryPlan(BaseModel):
     angle_type: Literal["everyday_hidden_design", "hidden_psychology", "butterfly_effect_history"]
+    video_title: str = Field(
+        description="Judul video viral pendek (45-65 karakter) yang memicu rasa penasaran tinggi untuk YouTube Shorts, TikTok, dan Reels."
+    )
+    video_description: str = Field(
+        description="Deskripsi video singkat 2-3 kalimat yang menarik, mengandung kata kunci topik, dan mengajak penonton berkomentar."
+    )
+    video_hashtags: list[str] = Field(
+        description="6-8 hashtag relevan diawali tanda pagar # (contoh: ['#faktaunik', '#tahukahkamu', '#hahmasasih', '#shorts', '#edukasi'])."
+    )
     segments: list[ViralSegment]
 
 
@@ -50,10 +59,10 @@ class ViralIdeaBatch(BaseModel):
 
 def generate_scenes_data(
     seed_text: str,
-    mode: Literal["topic", "quote"] = "topic",
+    mode: Literal["topic", "quote", "capcut"] = "topic",
     target_scenes: int = 12,
     retries: int = 3,
-) -> list[dict]:
+) -> dict:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError(
@@ -64,7 +73,7 @@ def generate_scenes_data(
 Kamu adalah Creative Director & Scriptwriter viral untuk kanal short-form vertikal 9:16 bernama 'HAH!'.
 Gaya bicara narator wajib terdengar seperti teman yang sedang bercerita dengan nada heran, penasaran, ekspresif, dan ceplas-ceplos khas anak muda Indonesia.
 
-Buat naskah video berdurasi 45-55 detik yang membahas topik: '{seed_text}' (mode: {mode}), dipecah menjadi tepat {target_scenes} segmen pendek (masing-masing 9-12 kata agar klip video berganti cepat tiap 3-4 detik):
+Buat paket konten lengkap (judul, deskripsi, hashtag, dan naskah 45-55 detik) untuk topik: '{seed_text}' (mode: {mode}), dipecah menjadi tepat {target_scenes} segmen pendek (masing-masing 9-12 kata agar klip video berganti cepat tiap 3-4 detik):
 
 ATURAN GAYA BICARA & SIGNATURE HOOK (WAJIB):
 1. Segmen 1 (Hook Pembuka): WAJIB diawali persis satu kali saja dengan kalimat:
@@ -81,7 +90,10 @@ ALUR 12 SEGMEN:
 - Segmen 10-11 (Fakta Penguat): Tambahkan satu detail tambahan yang bikin penonton makin takjub.
 - Segmen 12 (CTA Komentar 2 Kubu): Tutup dengan pertanyaan pilihan 2 kubu yang memancing komentar penonton.
 
-ATURAN VISUAL & AUDIO:
+ATURAN METADATA & VISUAL:
+- 'video_title': judul klik-tinggi tanpa clickbait bohong (45-65 karakter).
+- 'video_description': 2-3 kalimat ringkas yang merangkum rasa penasaran + pertanyaan interaksi.
+- 'video_hashtags': 6-8 tagar relevan dengan tanda # tanpa spasi.
 - 'pixabay_query': 2 kata benda bahasa Inggris paling relevan dengan adegan segmen ini untuk pencarian stok video Pixabay (berbeda di setiap segmen).
 - 'ai_visual_prompt': deskripsi adegan 8-12 kata bahasa Inggris yang menggambarkan objek dan situasi persis seperti isi narasi segmen ini.
 - 'top_badge': 2-3 kata HURUF KAPITAL singkat untuk kartu sorotan di bagian atas layar (Segmen 1 wajib 'HAH!!, MASA SIH!?').
@@ -110,20 +122,30 @@ ATURAN VISUAL & AUDIO:
             if not parsed.segments:
                 raise ValueError("Daftar segmen kosong.")
 
-            print(f"[GEMINI OK] Model: {model_to_use} | Angle: {parsed.angle_type} | Segmen: {len(parsed.segments)}")
-            return [
-                {
-                    "id": idx,
-                    "narration": seg.voice_text.strip(),
-                    "screen_text": seg.screen_text.strip(),
-                    "top_badge": seg.top_badge.strip().upper(),
-                    "pixabay_query": seg.pixabay_query.strip(),
-                    "visual_prompt": seg.ai_visual_prompt.strip(),
-                    "bg_color": "#0F172A",
-                    "accent_color": "#FACC15",
-                }
-                for idx, seg in enumerate(parsed.segments, start=1)
+            clean_tags = [
+                tag if tag.startswith("#") else f"#{tag.lstrip('#')}"
+                for tag in parsed.video_hashtags
+                if tag.strip()
             ]
+            print(f"[GEMINI OK] Model: {model_to_use} | Judul: {parsed.video_title}")
+            return {
+                "title": parsed.video_title.strip(),
+                "description": parsed.video_description.strip(),
+                "hashtags": " ".join(clean_tags),
+                "scenes": [
+                    {
+                        "id": idx,
+                        "narration": seg.voice_text.strip(),
+                        "screen_text": seg.screen_text.strip(),
+                        "top_badge": seg.top_badge.strip().upper(),
+                        "pixabay_query": seg.pixabay_query.strip(),
+                        "visual_prompt": seg.ai_visual_prompt.strip(),
+                        "bg_color": "#0F172A",
+                        "accent_color": "#FACC15",
+                    }
+                    for idx, seg in enumerate(parsed.segments, start=1)
+                ],
+            }
         except Exception as exc:
             last_err = exc
             print(f"[PERINGATAN] Percobaan {attempt} ({model_to_use}) gagal: {exc}")
