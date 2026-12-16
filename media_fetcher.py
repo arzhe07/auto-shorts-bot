@@ -1,4 +1,3 @@
-import os
 import re
 import subprocess
 import time
@@ -6,8 +5,8 @@ from pathlib import Path
 from urllib.parse import quote
 import requests
 
-HEADERS = {"User-Agent": "AutoShortsPipeline/1.0"}
-MIN_VALID_BYTES = 5 * 1024
+HEADERS = {"User-Agent": "DocumentaryShortsBot/1.0"}
+MIN_VALID_BYTES = 10 * 1024
 
 
 def is_valid_visual_file(filepath: Path) -> bool:
@@ -23,7 +22,7 @@ def is_valid_visual_file(filepath: Path) -> bool:
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, check=True)
         lines = [line.strip() for line in res.stdout.strip().splitlines() if line.strip()]
-        return len(lines) >= 3 and lines[0] == "video" and int(lines[1]) >= 360 and int(lines[2]) >= 360
+        return len(lines) >= 3 and lines[0] == "video" and int(lines[1]) >= 480 and int(lines[2]) >= 480
     except Exception:
         return False
 
@@ -51,17 +50,17 @@ def download_binary_with_retry(url: str, dest_path: Path, timeout: int = 25, ret
     return False
 
 
-def fetch_wikimedia_image(keyword: str, output_dir: Path, scene_id: int) -> Path | None:
+def fetch_wikimedia_photo(keyword: str, output_dir: Path, scene_id: int) -> Path | None:
     params = {
         "action": "query",
         "format": "json",
         "generator": "search",
         "gsrsearch": f"filetype:bitmap {keyword}",
         "gsrnamespace": 6,
-        "gsrlimit": 5,
+        "gsrlimit": 6,
         "prop": "imageinfo",
         "iiprop": "url|size|mime",
-        "iiurlwidth": 1080,
+        "iiurlwidth": 1280,
     }
     try:
         resp = requests.get("https://commons.wikimedia.org/w/api.php", headers=HEADERS, params=params, timeout=15)
@@ -87,17 +86,17 @@ def fetch_wikimedia_image(keyword: str, output_dir: Path, scene_id: int) -> Path
     return None
 
 
-def fetch_pollinations_vertical_image(keyword: str, output_dir: Path, scene_id: int) -> Path | None:
+def fetch_documentary_ai_photo(keyword: str, output_dir: Path, scene_id: int) -> Path | None:
     clean_kw = re.sub(r"[^\w\s,-]", "", keyword).strip()
     if not clean_kw:
         return None
     styled_prompt = (
-        f"{clean_kw}, cinematic vertical photography, warm dusk atmospheric lighting, "
-        f"high contrast, clean composition, no text, no watermark"
+        f"{clean_kw}, National Geographic 4k wildlife and history documentary photography, "
+        f"natural daylight, shallow depth of field, raw cinematic lens, no text, no watermark"
     )
     url = (
         f"https://image.pollinations.ai/prompt/{quote(styled_prompt)}"
-        f"?width=1080&height=1920&nologo=true&seed={scene_id * 101}"
+        f"?width=1080&height=1920&nologo=true&seed={scene_id * 307}"
     )
     target = output_dir / f"scene_{scene_id}.jpg"
     if download_binary_with_retry(url, target, timeout=35, retries=2):
@@ -105,22 +104,18 @@ def fetch_pollinations_vertical_image(keyword: str, output_dir: Path, scene_id: 
     return None
 
 
-def fetch_visual_for_scene(scene: dict, output_dir: Path, prefer_ai_art: bool = True) -> Path | None:
+def fetch_visual_for_scene(scene: dict, output_dir: Path, prefer_ai_art: bool = False) -> Path | None:
     output_dir.mkdir(parents=True, exist_ok=True)
     scene_id = scene["id"]
-    keyword = scene.get("visual_keyword") or scene.get("header") or "dark moody aesthetic"
+    keyword = scene.get("visual_keyword") or "wildlife desert documentary"
 
     for ext in (".mp4", ".mov", ".jpg", ".jpeg", ".png", ".webp"):
         existing = output_dir / f"scene_{scene_id}{ext}"
         if is_valid_visual_file(existing):
             return existing
 
-    providers = (
-        [fetch_pollinations_vertical_image, fetch_wikimedia_image]
-        if prefer_ai_art
-        else [fetch_wikimedia_image, fetch_pollinations_vertical_image]
-    )
-    for provider in providers:
+    # Prioritaskan foto dokumenter nyata terlebih dahulu, lalu fallback foto dokumenter AI
+    for provider in (fetch_wikimedia_photo, fetch_documentary_ai_photo):
         img_path = provider(keyword, output_dir, scene_id)
         if img_path:
             return img_path
