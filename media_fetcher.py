@@ -1,3 +1,4 @@
+import os
 import re
 import subprocess
 import time
@@ -6,10 +7,10 @@ from urllib.parse import quote
 import requests
 
 HEADERS = {
-    "User-Agent": "AutoShortsBot/1.0 (https://github.com/arzhe07/auto-shorts-bot; contact@arzhe07.dev)"
+    "User-Agent": "AutoShortsStudio/3.0 (https://github.com/arzhe07/auto-shorts-bot)"
 }
-MIN_VALID_BYTES = 15 * 1024
-USED_URLS: set[str] = set()
+MIN_VALID_BYTES = 20 * 1024
+USED_MEDIA_IDS: set[str] = set()
 
 
 def is_valid_media_file(filepath: Path) -> bool:
@@ -25,7 +26,7 @@ def is_valid_media_file(filepath: Path) -> bool:
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, check=True)
         lines = [line.strip() for line in res.stdout.strip().splitlines() if line.strip()]
-        return len(lines) >= 3 and lines[0] == "video" and int(lines[1]) >= 320 and int(lines[2]) >= 320
+        return len(lines) >= 3 and lines[0] == "video" and int(lines[1]) >= 360 and int(lines[2]) >= 360
     except Exception:
         return False
 
@@ -43,7 +44,6 @@ def download_with_retry(url: str, dest_path: Path, timeout: int = 35, retries: i
                         if chunk:
                             f.write(chunk)
             if is_valid_media_file(dest_path):
-                USED_URLS.add(url)
                 return True
             if dest_path.exists():
                 dest_path.unlink()
@@ -51,91 +51,113 @@ def download_with_retry(url: str, dest_path: Path, timeout: int = 35, retries: i
             if dest_path.exists():
                 dest_path.unlink()
             if attempt < retries:
-                time.sleep(2.5 * attempt)
+                time.sleep(2.0 * attempt)
     return False
 
 
-def fetch_ai_scene_illustration(visual_prompt: str, output_dir: Path, scene_id: int) -> Path | None:
-    clean_prompt = re.sub(r"[^\w\s,-]", "", visual_prompt).strip() or "modern lifestyle photography"
-    full_prompt = (
-        f"{clean_prompt}, editorial documentary photography, vibrant natural lighting, "
-        f"sharp focus, 4k realistic, vertical composition, no text, no watermark"
-    )
-    time.sleep(2.5)
-    for model_name in ("flux", "turbo"):
-        url = (
-            f"https://image.pollinations.ai/prompt/{quote(full_prompt)}"
-            f"?width=1080&height=1920&nologo=true&model={model_name}&seed={scene_id * 521}"
-        )
-        target = output_dir / f"scene_{scene_id}.jpg"
-        if download_with_retry(url, target, timeout=45, retries=1):
-            return target
-    return None
+def build_search_candidates(pixabay_query: str, visual_prompt: str) -> list[str]:
+    candidates: list[str] = []
+    clean_q = re.sub(r"[^\w\s]", " ", pixabay_query.lower()).strip()
+    if clean_q:
+        candidates.append(clean_q)
+        words_q = clean_q.split()
+        if len(words_q) > 1:
+            candidates.append(words_q[0])
 
-
-def fetch_wikimedia_relevant_photo(visual_prompt: str, output_dir: Path, scene_id: int) -> Path | None:
-    # Hanya ambil kata kunci spesifik dari prompt, TANPA fallback acak hutan/sejarah
-    stop_words = {"with", "and", "the", "from", "into", "past", "toward", "inside", "for", "at", "in", "on", "of"}
-    words = [
+    stop_words = {"with", "and", "the", "from", "into", "past", "toward", "inside", "for", "at", "in", "on", "of", "close", "shot"}
+    prompt_words = [
         w for w in re.sub(r"[^\w\s]", " ", visual_prompt.lower()).split()
         if len(w) > 3 and w not in stop_words
     ]
-    if len(words) < 2:
+    if len(prompt_words) >= 2:
+        candidates.append(" ".join(prompt_words[:2]))
+    if prompt_words:
+        candidates.append(prompt_words[0])
+
+    seen = set()
+    return [c for c in candidates if not (c in seen or seen.add(c))]
+
+
+def fetch_pixabay_video(
+    pixabay_query: str,
+    visual_prompt: str,
+    output_dir: Path,
+    scene_id: int,
+) -> Path | None:
+    api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
+    if not api_key:
+        print("[INFO] PIXABAY_API_KEY belum diisi, melewati pencarian video Pixabay.")
         return None
 
-    query = " ".join(words[:2])
-    params = {
-        "action": "query",
-        "format": "json",
-        "generator": "search",
-        "gsrsearch": f"filetype:bitmap {query}",
-        "gsrnamespace": 6,
-        "gsrlimit": 6,
-        "prop": "imageinfo",
-        "iiprop": "url|size|mime",
-        "iiurlwidth": 1280,
-    }
-    try:
-        resp = requests.get(
-            "https://commons.wikimedia.org/w/api.php",
-            headers=HEADERS,
-            params=params,
-            timeout=15,
+    for query in build_search_candidates(pixabay_query, visual_prompt)[:3]:
+        params = {
+            "key": api_key,
+            "q": query,
+            "video_type": "film",
+            "per_page": 10,
+            "safesearch": "true",
+        }
+        try:
+            resp = requests.get("https://pixabay.com/api/videos/", params=params, timeout=15)
+            resp.raise_for_status()
+            hits = resp.json().get("hits", [])
+            for hit in hits:
+                vid_id = f"pixabay_vid_{hit.get('id')}"
+                if vid_id in USED_MEDIA_IDS:
+                    continue
+                videos = hit.get("videos", {})
+                # Pilih ukuran medium (1280x720) atau small (960x540) agar unduhan cepat & tajam
+                chosen = videos.get("medium") or videos.get("small") or videos.get("large")
+                if not chosen or not chosen.get("url"):
+                    continue
+                if chosen.get("size", 0) > 15 * 1024 * 1024:
+                    continue
+
+                target = output_dir / f"scene_{scene_id}.mp4"
+                if download_with_retry(chosen["url"], target, timeout=30, retries=1):
+                    USED_MEDIA_IDS.add(vid_id)
+                    return target
+        except Exception as exc:
+            print(f"[PERINGATAN] Pixabay video query '{query}' error: {exc}")
+            continue
+    return None
+
+
+def fetch_ai_cinematic_scene(visual_prompt: str, output_dir: Path, scene_id: int) -> Path | None:
+    clean_prompt = re.sub(r"[^\w\s,-]", "", visual_prompt).strip() or "cinematic documentary scene"
+    styled_prompt = (
+        f"{clean_prompt}, high-end commercial documentary film still, "
+        f"dramatic studio lighting, shallow depth of field, ultra sharp 4k, vertical 9:16, no text"
+    )
+    time.sleep(2.2)
+    for model_name in ("flux", "turbo"):
+        url = (
+            f"https://image.pollinations.ai/prompt/{quote(styled_prompt)}"
+            f"?width=1080&height=1920&nologo=true&model={model_name}&seed={scene_id * 839 + int(time.time()) % 100}"
         )
-        resp.raise_for_status()
-        pages = resp.json().get("query", {}).get("pages", {})
-        for page in pages.values():
-            info_list = page.get("imageinfo", [])
-            if not info_list:
-                continue
-            info = info_list[0]
-            mime = info.get("mime", "")
-            if mime not in ("image/jpeg", "image/png", "image/webp"):
-                continue
-            img_url = info.get("thumburl") or info.get("url")
-            if not img_url or img_url in USED_URLS:
-                continue
-            ext = ".png" if mime == "image/png" else ".jpg"
-            target = output_dir / f"scene_{scene_id}{ext}"
-            if download_with_retry(img_url, target, timeout=20, retries=1):
-                return target
-    except Exception:
-        return None
+        target = output_dir / f"scene_{scene_id}.jpg"
+        if download_with_retry(url, target, timeout=45, retries=2):
+            return target
     return None
 
 
 def fetch_visual_for_scene(scene: dict, output_dir: Path, prefer_ai_art: bool = False) -> Path | None:
     output_dir.mkdir(parents=True, exist_ok=True)
     scene_id = scene["id"]
-    prompt = scene.get("visual_prompt") or scene.get("visual_keyword") or scene.get("screen_text") or "modern scene"
+    pixabay_query = scene.get("pixabay_query") or ""
+    visual_prompt = scene.get("visual_prompt") or scene.get("screen_text") or "cinematic scene"
 
-    # Prioritas 1: Gambar sinematik yang dilukis persis sesuai isi adegan
-    # Prioritas 2: Foto Wikimedia yang benar-benar cocok dengan 2 kata kunci spesifik adegan
-    for provider in (fetch_ai_scene_illustration, fetch_wikimedia_relevant_photo):
-        media_path = provider(prompt, output_dir, scene_id)
-        if media_path:
-            print(f"[VISUAL MATCH] Segmen {scene_id} -> {media_path.name} ({prompt[:40]}...)")
-            return media_path
+    # Prioritas 1: Video B-roll MP4 bergerak dari Pixabay yang cocok dengan topik
+    vid_path = fetch_pixabay_video(pixabay_query, visual_prompt, output_dir, scene_id)
+    if vid_path:
+        print(f"[VIDEO OK] Segmen {scene_id} ({pixabay_query}) -> {vid_path.name}")
+        return vid_path
 
-    print(f"[VISUAL SKIP] Segmen {scene_id} tidak menemukan visual yang cocok.")
+    # Prioritas 2: Ilustrasi sinematik kustom 9:16 yang menggambarkan adegan secara literal
+    ai_path = fetch_ai_cinematic_scene(visual_prompt, output_dir, scene_id)
+    if ai_path:
+        print(f"[AI SCENE OK] Segmen {scene_id} -> {ai_path.name} ({visual_prompt[:45]}...)")
+        return ai_path
+
+    print(f"[VISUAL GAGAL] Segmen {scene_id} gagal mendapatkan media.")
     return None
