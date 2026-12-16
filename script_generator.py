@@ -12,16 +12,16 @@ BACKUP_MODEL = "gemini-3.5-flash"
 
 class ViralSegment(BaseModel):
     voice_text: str = Field(
-        description="Teks sulih suara bahasa Indonesia percakapan santai (9-12 kata). Gunakan koma dan titik sebagai jeda napas alami. Eja istilah asing dan angka secara fonetik Indonesia."
+        description="Teks sulih suara bahasa Indonesia percakapan santai & ekspresif (9-12 kata). Gunakan koma, titik, dan tanda tanya untuk mengatur intonasi heran. Eja istilah asing dan angka secara fonetik Indonesia."
     )
     screen_text: str = Field(
         description="Teks subtitle bersih di layar (9-12 kata) dengan ejaan normal."
     )
     top_badge: str = Field(
-        description="2-3 kata HURUF KAPITAL singkat untuk lencana sorotan di atas layar (contoh: 'HAH MASA?!', 'BUKAN KEBETULAN', 'FAKTA ASLI', 'PLOT TWIST', 'TIM MANA KAMU?')."
+        description="2-3 kata HURUF KAPITAL singkat untuk lencana sorotan di atas layar (contoh: 'HAH, MASA SIH?', 'BUKAN KEBETULAN', 'FAKTA ASLI', 'PLOT TWIST', 'TIM MANA KAMU?')."
     )
     pixabay_query: str = Field(
-        description="2 kata kunci bahasa Inggris paling akurat dan umum untuk mencari stok video MP4 di Pixabay yang sesuai adegan ini (contoh: 'ballpoint pen', 'writing paper', 'airplane flight', 'coffee cup', 'human brain')."
+        description="2 kata kunci bahasa Inggris paling akurat dan umum untuk mencari stok video MP4 di Pixabay yang sesuai adegan ini."
     )
     ai_visual_prompt: str = Field(
         description="Deskripsi visual sinematik 8-12 kata bahasa Inggris yang menggambarkan objek dan aksi persis sesuai kalimat narasi segmen ini."
@@ -41,7 +41,7 @@ class ContentIdeaItem(BaseModel):
         description="Judul topik spesifik dalam bahasa Indonesia untuk perintah /buat (10-16 kata, jelas dan memicu rasa penasaran)."
     )
     plot_twist_summary: str = Field(
-        description="Bocoran singkat 1 kalimat plot twist utama yang bikin penonton bergumam 'Hah masa?!'."
+        description="Bocoran singkat 1 kalimat plot twist utama yang bikin penonton bergumam 'Hah, masa sih?'."
     )
 
 
@@ -62,25 +62,31 @@ def generate_scenes_data(
         )
 
     producer_prompt = f"""
-Kamu adalah Creative Director & Scriptwriter senior untuk kanal short-form vertikal 9:16 bernama 'HAH!' (gaya penceritaan cerdas dan mengalir seperti @poltek.id dan @tahukahanda22).
+Kamu adalah Creative Director & Scriptwriter viral untuk kanal short-form vertikal 9:16 bernama 'HAH!'.
+Gaya bicara narator wajib terdengar seperti teman yang sedang bercerita dengan nada heran, penasaran, ekspresif, dan ceplas-ceplos khas anak muda Indonesia.
 
 Buat naskah video berdurasi 45-55 detik yang membahas topik: '{seed_text}' (mode: {mode}), dipecah menjadi tepat {target_scenes} segmen pendek (masing-masing 9-12 kata agar klip video berganti cepat tiap 3-4 detik):
 
-ATURAN NASKAH & LOGIKA CERITA:
-1. 100% FOKUS PADA TOPIK '{seed_text}' dari detik pertama sampai detik terakhir. Dilarang melenceng ke topik lain.
-2. Gunakan bahasa Indonesia lisan yang cerdas, santai, dan mengalir ('nggak', 'ternyata', 'padahal', 'soalnya', 'cuma', 'loh', 'gokilnya'). Dilarang memakai kata kaku ('Pertama', 'Kedua', 'Ketiga', 'Oleh karena itu', 'Kesimpulannya').
-3. Alur 12 Segmen:
-   - Segmen 1 (Hook Kontras): WAJIB dibuka dengan 'Hah masa?!' diikuti fakta mengejutkan atau kontras tajam tentang '{seed_text}'.
-   - Segmen 2-4 (Situasi Nyata): Gambarkan hal yang sering dialami atau dilihat penonton sehari-hari terkait '{seed_text}'.
-   - Segmen 5-9 (Fakta Inti & Plot Twist): Jelaskan alasan teknis, sejarah, atau psikologis sebenarnya di balik '{seed_text}' secara runtut dan mudah dibayangkan.
-   - Segmen 10-11 (Dampak / Fakta Tambahan): Berikan fakta penguat yang bikin penonton makin takjub.
-   - Segmen 12 (CTA Komentar 2 Kubu): Tutup dengan pertanyaan pilihan 2 kubu yang memancing diskusi di komentar.
+ATURAN GAYA BICARA & SIGNATURE HOOK (WAJIB):
+1. Segmen 1 (Hook Pembuka): WAJIB diawali persis dengan kalimat:
+   "Hah, masa sih? Hah, masa sih?"
+   lalu langsung sambung dengan fakta mengejutkan atau kontras tajam soal '{seed_text}'.
+2. Gunakan bahasa lisan sehari-hari yang renyah dan ekspresif ('kok bisa ya', 'nggak nyangka banget', 'padahal nih ya', 'usut punya usut', 'gokilnya lagi', 'cuma', 'loh').
+3. Dilarang memakai bahasa baku kaku atau kata urutan ('Pertama', 'Kedua', 'Ketiga', 'Oleh karena itu', 'Fenomena', 'Signifikan', 'Kesimpulannya').
+4. 100% fokus pada topik '{seed_text}' dari awal sampai akhir tanpa melenceng ke topik lain.
+
+ALUR 12 SEGMEN:
+- Segmen 1 (Double Hook): "Hah, masa sih? Hah, masa sih?" + fakta kaget pembuka tentang '{seed_text}'.
+- Segmen 2-4 (Relatable Scene): Gambarkan pengalaman nyata yang sering dialami penonton sehari-hari terkait '{seed_text}'.
+- Segmen 5-9 (Plot Twist & Rahasia Asli): Ungkap alasan teknis, sejarah, atau psikologis sebenarnya di balik '{seed_text}' (boleh selipkan satu kali lagi "Hah, masa sih?" di Segmen 6 atau 7 saat masuk ke puncak kejutan).
+- Segmen 10-11 (Fakta Penguat): Tambahkan satu detail tambahan yang bikin penonton makin takjub.
+- Segmen 12 (CTA Komentar 2 Kubu): Tutup dengan pertanyaan pilihan 2 kubu yang memancing komentar penonton.
 
 ATURAN VISUAL & AUDIO:
 - 'pixabay_query': 2 kata benda bahasa Inggris paling relevan dengan adegan segmen ini untuk pencarian stok video Pixabay (berbeda di setiap segmen).
 - 'ai_visual_prompt': deskripsi adegan 8-12 kata bahasa Inggris yang menggambarkan objek dan situasi persis seperti isi narasi segmen ini.
-- 'top_badge': 2-3 kata HURUF KAPITAL singkat untuk kartu sorotan di bagian atas layar.
-- 'voice_text': atur tanda koma dan titik untuk jeda napas natural, eja kata asing/angka secara fonetik Indonesia.
+- 'top_badge': 2-3 kata HURUF KAPITAL singkat untuk kartu sorotan di bagian atas layar (Segmen 1 wajib 'HAH, MASA SIH?').
+- 'voice_text': atur tanda koma, titik, dan tanda tanya untuk jeda napas dan intonasi heran yang natural; eja kata asing/angka secara fonetik Indonesia.
 - 'screen_text': tulis ejaan normal yang rapi untuk subtitle bawah layar.
 """
 
@@ -96,7 +102,7 @@ ATURAN VISUAL & AUDIO:
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
                     response_schema=ViralStoryPlan,
-                    temperature=0.80,
+                    temperature=0.85,
                 ),
             )
             if not response.text:
@@ -141,13 +147,13 @@ def generate_viral_ideas(category_hint: str = "", count: int = 5) -> list[dict]:
 
     idea_prompt = f"""
 Kamu adalah Creative Strategist untuk kanal short-form viral 'HAH!' (YouTube Shorts, TikTok, Reels).
-Buatkan tepat {count} ide konten wawasan yang memicu reaksi spontan 'Hah masa?!', {focus_clause}
+Buatkan tepat {count} ide konten wawasan yang memicu reaksi spontan 'Hah, masa sih?', {focus_clause}
 
 ATURAN WAJIB:
 1. Hindari fakta klise yang sudah terlalu sering dibahas (jangan bahas jerapah, gurita 3 jantung, atau kelelawar).
 2. Pilih hal yang dekat dengan kehidupan sehari-hari atau sejarah/sains yang punya plot twist mengejutkan.
 3. Pada 'topic_command', tulis kalimat topik lengkap siap pakai (misal: 'Kenapa tombol snooze di alarm HP selalu disetel 9 menit dan bukan 10 menit').
-4. Pada 'plot_twist_summary', jelaskan inti kejutannya dalam 1 kalimat ringkas.
+4. Pada 'plot_twist_summary', jelaskan inti kejutannya dalam 1 kalimat ringkas dengan gaya bahasa santai.
 """
 
     client = genai.Client(api_key=api_key)
