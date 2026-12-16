@@ -110,3 +110,60 @@ ATURAN VISUAL & AUDIO:
                 time.sleep(3.0 * attempt)
 
     raise RuntimeError(f"Gagal menghasilkan naskah dari Gemini API setelah {retries}x percobaan: {last_err}")
+    class ContentIdeaItem(BaseModel):
+    category: str = Field(description="Kategori singkat (contoh: 'Psikologi Sehari-hari', 'Desain Tersembunyi', 'Sejarah Unik').")
+    topic_command: str = Field(description="Judul topik spesifik dalam bahasa Indonesia untuk perintah /buat (10-16 kata, jelas dan memicu rasa penasaran).")
+    plot_twist_summary: str = Field(description="Bocoran singkat 1 kalimat plot twist utama yang bikin penonton bergumam 'Hah masa?!'.")
+
+
+class ViralIdeaBatch(BaseModel):
+    ideas: list[ContentIdeaItem]
+
+
+def generate_viral_ideas(category_hint: str = "", count: int = 5) -> list[dict]:
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY kosong di GitHub Secrets.")
+
+    focus_clause = (
+        f"fokus pada sub-niche atau tema: '{category_hint}'."
+        if category_hint.strip()
+        else "campur secara bervariasi antara psikologi sehari-hari, fungsi rahasia benda di sekitar kita, sejarah konyol yang berdampak besar, dan rahasia teknologi."
+    )
+
+    idea_prompt = f"""
+Kamu adalah Creative Strategist untuk kanal short-form viral 'HAH!' (YouTube Shorts, TikTok, Reels).
+Buatkan tepat {count} ide konten wawasan yang memicu reaksi spontan 'Hah masa?!', {focus_clause}
+
+ATURAN WAJIB:
+1. Hindari fakta klise yang sudah terlalu sering dibahas (jangan bahas jerapah, gurita 3 jantung, atau kelelawar).
+2. Pilih hal yang dekat dengan kehidupan sehari-hari atau sejarah/sains yang punya plot twist mengejutkan.
+3. Pada 'topic_command', tulis kalimat topik lengkap siap pakai (misal: 'Kenapa tombol snooze di alarm HP selalu disetel 9 menit dan bukan 10 menit').
+4. Pada 'plot_twist_summary', jelaskan inti kejutannya dalam 1 kalimat ringkas.
+"""
+
+    client = genai.Client(api_key=api_key)
+    for attempt in range(1, 4):
+        model_to_use = PRIMARY_MODEL if attempt <= 2 else BACKUP_MODEL
+        try:
+            response = client.models.generate_content(
+                model=model_to_use,
+                contents=idea_prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=ViralIdeaBatch,
+                    temperature=0.95,
+                ),
+            )
+            if not response.text:
+                raise ValueError("Respons ide kosong.")
+            parsed = ViralIdeaBatch.model_validate_json(response.text)
+            if parsed.ideas:
+                return [item.model_dump() for item in parsed.ideas]
+        except Exception as exc:
+            print(f"[PERINGATAN] Generate ide percobaan {attempt} ({model_to_use}) gagal: {exc}")
+            if attempt < 3:
+                time.sleep(2.0 * attempt)
+
+    raise RuntimeError("Gagal membuat daftar ide konten dari Gemini API.")
+
