@@ -98,7 +98,7 @@ def fetch_wikimedia_video(keyword: str, output_dir: Path, scene_id: int) -> Path
                 file_url = info.get("url", "")
                 size_bytes = info.get("size", 0)
                 # Batasi maksimal 25MB agar unduhan di GitHub Actions super cepat
-                if not file_url or file_url in USED_URLS or size_bytes > 25 * 1024 * 1024:
+                if not file_url or file_url in USED_URLS or size_bytes > 10 * 1024 * 1024:
                     continue
                 ext = ".webm" if file_url.lower().endswith(".webm") else ".mp4"
                 target = output_dir / f"scene_{scene_id}{ext}"
