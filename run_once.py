@@ -5,17 +5,29 @@ import time
 from pathlib import Path
 import requests
 
-from script_generator import generate_scenes_data
+from script_generator import generate_scenes_data, generate_viral_ideas
 from media_fetcher import fetch_visual_for_scene
 from bgm_provider import ensure_bgm_available
 from pipeline_media import render_video_job
 
 
 def clean_topic_input(raw_topic: str) -> str:
-    cleaned = re.sub(r"^/(buat|kutipan)\b\s*", "", raw_topic.strip(), flags=re.IGNORECASE).strip()
-    if not cleaned:
-        return "Rahasia kenapa tentara Romawi kuno dibayar pakai garam hingga melahirkan kata salary"
-    return cleaned
+    return re.sub(r"^/(buat|kutipan|ide|auto)\b\s*", "", raw_topic.strip(), flags=re.IGNORECASE).strip()
+
+
+def send_telegram_message(bot_token: str, chat_id: str, text: str) -> None:
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    resp = requests.post(
+        url,
+        json={
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+        },
+        timeout=30,
+    )
+    if not resp.ok:
+        raise RuntimeError(f"Gagal mengirim pesan Telegram: HTTP {resp.status_code} - {resp.text}")
 
 
 def send_video_with_retry(
@@ -53,17 +65,47 @@ def send_video_with_retry(
 
 async def main() -> None:
     raw_topic = os.environ.get("VIDEO_TOPIC", "")
-    topic = clean_topic_input(raw_topic)
+    cleaned_input = clean_topic_input(raw_topic)
     raw_mode = os.environ.get("VIDEO_MODE", "topic").strip().lower()
-    mode = raw_mode if raw_mode in ("topic", "quote") else "topic"
 
     chat_id = os.environ["TELEGRAM_CHAT_ID"].strip()
     bot_token = os.environ["TELEGRAM_BOT_TOKEN"].strip()
+
+    # MODE 1: /ide -> Kirim 5 ide konten siap salin ke Telegram
+    if raw_mode == "idea":
+        print(f"[IDE] Mencari 5 ide konten viral | Filter: '{cleaned_input or 'Acak'}'")
+        ideas = generate_viral_ideas(category_hint=cleaned_input, count=5)
+        lines = [f"💡 <b>5 IDE KONTEN HAH! ({cleaned_input.upper() if cleaned_input else 'CAMPURAN'})</b>\n"]
+        for i, item in enumerate(ideas, start=1):
+            lines.append(
+                f"<b>{i}. [{item['category']}]</b>\n"
+                f"🤯 <i>{item['plot_twist_summary']}</i>\n"
+                f"👉 Ketuk untuk salin perintah:\n"
+                f"<code>/buat {item['topic_command']}</code>\n"
+            )
+        send_telegram_message(bot_token, chat_id, "\n".join(lines))
+        print("[SUKSES] Daftar 5 ide berhasil dikirim ke Telegram.")
+        return
+
+    # MODE 2: /auto -> Pilih 1 ide terbaik secara otomatis dan langsung render video
+    if raw_mode == "auto":
+        print(f"[AUTO] Mode Autopilot aktif | Filter: '{cleaned_input or 'Acak'}'")
+        ideas = generate_viral_ideas(category_hint=cleaned_input, count=1)
+        topic = ideas[0]["topic_command"]
+        mode = "topic"
+        send_telegram_message(
+            bot_token,
+            chat_id,
+            f"🤖 <b>AUTOPILOT HAH! DIMULAI</b>\nTopik terpilih: <i>{topic}</i>\nSedang merender video (±1 menit)...",
+        )
+    else:
+        topic = cleaned_input or "Rahasia kenapa tombol snooze alarm HP selalu disetel 9 menit dan bukan 10 menit"
+        mode = "quote" if raw_mode == "quote" else "topic"
+
     job_dir = Path("job_cloud")
     assets_dir = job_dir / "assets"
 
     print(f"[MULAI] Creative Producer HAH! | Mode: {mode.upper()} | Topik: {topic}")
-
     scenes = generate_scenes_data(seed_text=topic, mode=mode, target_scenes=12)
 
     for scene in scenes:
