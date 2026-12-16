@@ -3,13 +3,14 @@ import os
 import re
 import subprocess
 import time
+import wave
 from pathlib import Path
 import edge_tts
 from google import genai
 from google.genai import types
 
 GEMINI_TTS_MODEL = "gemini-3.8-flash-tts"
-GEMINI_VOICE_NAME = "Kore"
+DEFAULT_GEMINI_VOICE = "Aoede"
 FALLBACK_EDGE_VOICE = "id-ID-GadisNeural"
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 
@@ -41,18 +42,36 @@ def normalize_for_natural_tts(text: str) -> str:
     return cleaned
 
 
+def save_gemini_audio_bytes(raw_bytes: bytes, mime_type: str, wav_path: Path) -> None:
+    # Jika output sudah berformat WAV/MP3/OGG standar, simpan langsung
+    if raw_bytes[:4] == b"RIFF" or "wav" in mime_type.lower():
+        wav_path.write_bytes(raw_bytes)
+        return
+
+    # Output default Gemini TTS adalah PCM 16-bit mono 24kHz -> bungkus dengan header WAV
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(24000)
+        wf.writeframes(raw_bytes)
+
+
 def synthesize_gemini_tts_sync(
     text: str,
     mp3_path: Path,
     api_key: str,
     is_hook: bool = False,
-    retries: int = 2,
+    retries: int = 3,
 ) -> bool:
     spoken_text = normalize_for_natural_tts(text)
+    voice_name = os.environ.get("GEMINI_VOICE_NAME", "").strip() or DEFAULT_GEMINI_VOICE
+
     style_note = (
-        "Bercerita dalam bahasa Indonesia dengan nada kaget, antusias, dan memancing rasa penasaran seperti kreator video pendek viral."
+        "Bacakan kalimat berikut dalam bahasa Indonesia dengan gaya bicara alami, hangat, ekspresif, "
+        "dan intonasi heran penuh rasa penasaran seperti asisten AI yang sedang menjelaskan fakta mengejutkan:"
         if is_hook
-        else "Bercerita santai dalam bahasa Indonesia yang hangat, natural, dan akrab seperti menjelaskan fakta menarik ke teman."
+        else "Bacakan kalimat berikut dalam bahasa Indonesia dengan gaya menjelaskan yang jernih, ramah, "
+        "mengalir natural dengan jeda napas manusiawi seperti sedang bercerita ke teman:"
     )
 
     client = genai.Client(api_key=api_key)
@@ -62,23 +81,25 @@ def synthesize_gemini_tts_sync(
         try:
             response = client.models.generate_content(
                 model=GEMINI_TTS_MODEL,
-                contents=f"{style_note}\n\n{spoken_text}",
+                contents=f"{style_note}\n\n\"{spoken_text}\"",
                 config=types.GenerateContentConfig(
                     response_modalities=["AUDIO"],
                     speech_config=types.SpeechConfig(
                         voice_config=types.VoiceConfig(
                             prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                                voice_name=GEMINI_VOICE_NAME
+                                voice_name=voice_name
                             )
                         )
                     ),
                 ),
             )
             audio_bytes = None
+            mime_type = "audio/pcm"
             for cand in response.candidates or []:
                 for part in cand.content.parts or []:
                     if part.inline_data and part.inline_data.data:
                         audio_bytes = part.inline_data.data
+                        mime_type = part.inline_data.mime_type or "audio/pcm"
                         break
                 if audio_bytes:
                     break
@@ -86,13 +107,15 @@ def synthesize_gemini_tts_sync(
             if not audio_bytes or len(audio_bytes) < 1000:
                 raise ValueError("Audio inline_data kosong dari Gemini TTS.")
 
-            wav_temp.write_bytes(audio_bytes)
+            save_gemini_audio_bytes(audio_bytes, mime_type, wav_temp)
             run_cmd(
                 [
                     "ffmpeg",
                     "-y",
                     "-i",
                     str(wav_temp),
+                    "-af",
+                    "atempo=1.04",
                     "-c:a",
                     "libmp3lame",
                     "-b:a",
@@ -102,9 +125,12 @@ def synthesize_gemini_tts_sync(
             )
             if wav_temp.exists():
                 wav_temp.unlink()
-            return mp3_path.exists() and mp3_path.stat().st_size > 1000
+
+            if mp3_path.exists() and mp3_path.stat().st_size > 1000:
+                print(f"[GEMINI VOICE OK] Suara: {voice_name} ({len(audio_bytes)} bytes)")
+                return True
         except Exception as exc:
-            print(f"[PERINGATAN] Gemini TTS percobaan {attempt} gagal: {exc}")
+            print(f"[PERINGATAN] Gemini Voice ({voice_name}) percobaan {attempt} gagal: {exc}")
             if wav_temp.exists():
                 wav_temp.unlink()
             if attempt < retries:
@@ -117,8 +143,8 @@ async def synthesize_edge_fallback(
     audio_path: Path,
     vtt_path: Path,
     voice: str = FALLBACK_EDGE_VOICE,
-    rate: str = "+4%",
-    pitch: str = "+0Hz",
+    rate: str = "+7%",
+    pitch: str = "+1Hz",
     retries: int = 3,
 ) -> None:
     spoken_text = normalize_for_natural_tts(text)
@@ -147,7 +173,7 @@ async def synthesize_edge_fallback(
             await asyncio.sleep(1.5 * attempt)
 
 
-def add_natural_breath_pause(raw_mp3: Path, padded_mp3: Path, pause_sec: float = 0.14) -> None:
+def add_natural_breath_pause(raw_mp3: Path, padded_mp3: Path, pause_sec: float = 0.09) -> None:
     run_cmd(
         [
             "ffmpeg",
@@ -404,7 +430,7 @@ async def render_video_job(
     for idx, scene in enumerate(scenes, start=1):
         voice_text = scene["narration"]
         display_text = scene.get("screen_text") or voice_text
-        top_badge = scene.get("top_badge") or ("HAH MASA?!" if idx == 1 else "FAKTA UNIK")
+        top_badge = scene.get("top_badge") or ("HAH, MASA SIH?" if idx == 1 else "FAKTA UNIK")
         raw_media = scene.get("media_path")
         media_path = Path(raw_media) if raw_media else None
         bg_color = scene.get("bg_color", "#0F172A")
@@ -425,8 +451,8 @@ async def render_video_job(
             )
 
         if not used_gemini_tts:
-            scene_rate = "+6%" if idx == 1 else "+4%"
-            scene_pitch = "+1Hz" if idx == 1 else "+0Hz"
+            scene_rate = "+10%" if idx == 1 else "+7%"
+            scene_pitch = "+3Hz" if idx == 1 else "+1Hz"
             await synthesize_edge_fallback(
                 voice_text,
                 raw_audio,
@@ -436,7 +462,7 @@ async def render_video_job(
             )
 
         spoken_dur = get_audio_duration(raw_audio)
-        await asyncio.to_thread(add_natural_breath_pause, raw_audio, audio_file, 0.14)
+        await asyncio.to_thread(add_natural_breath_pause, raw_audio, audio_file, 0.09)
         total_dur = get_audio_duration(audio_file)
 
         badge_segments.append(
