@@ -30,7 +30,7 @@ def get_audio_duration(audio_path: Path) -> float:
 
 
 def normalize_for_natural_tts(text: str) -> str:
-    # Mengubah elipsis berlebihan menjadi jeda koma natural agar intonasi tidak patah-patah
+    # Mengubah elipsis menjadi tanda koma agar jeda napas terdengar organik
     cleaned = re.sub(r"\.{2,}", ", ", text)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned
@@ -41,8 +41,8 @@ async def synthesize_tts_with_retry(
     audio_path: Path,
     vtt_path: Path,
     voice: str = VOICE,
-    rate: str = "+4%",
-    pitch: str = "+1Hz",
+    rate: str = "+0%",
+    pitch: str = "+0Hz",
     retries: int = 3,
 ) -> None:
     spoken_text = normalize_for_natural_tts(text)
@@ -71,6 +71,25 @@ async def synthesize_tts_with_retry(
             await asyncio.sleep(1.5 * attempt)
 
 
+def add_natural_breath_pause(raw_mp3: Path, padded_mp3: Path, pause_sec: float = 0.25) -> None:
+    # Menambahkan jeda hening 0.25 detik di akhir kalimat ala narator @poltek.id
+    run_cmd(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(raw_mp3),
+            "-af",
+            f"apad=pad_dur={pause_sec:.2f}",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "192k",
+            str(padded_mp3),
+        ]
+    )
+
+
 def parse_srt_timestamp(ts: str) -> float:
     h, m, s_ms = ts.strip().split(":")
     s, ms = s_ms.split(",")
@@ -80,7 +99,7 @@ def parse_srt_timestamp(ts: str) -> float:
 def extract_word_timestamps(
     srt_path: Path,
     fallback_text: str,
-    total_duration: float,
+    spoken_duration: float,
 ) -> list[dict]:
     words_data: list[dict] = []
     if srt_path.exists():
@@ -105,7 +124,7 @@ def extract_word_timestamps(
             words_data[idx]["word"] = sw
         return words_data
 
-    step = total_duration / len(screen_words)
+    step = spoken_duration / len(screen_words)
     return [
         {
             "word": w,
@@ -128,6 +147,7 @@ def format_ass_time(seconds: float) -> str:
 
 
 def generate_karaoke_ass(word_timings: list[dict], ass_path: Path) -> None:
+    # Gaya @poltek.id: Kotak latar gelap semi-transparan (BorderStyle=4), huruf Sentence Case tebal putih + sorotan kuning emas
     header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -137,7 +157,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Karaoke,Arial,74,&H00FFFFFF,&H00FFFFFF,&H00000000,&HB0000000,-1,0,0,0,100,100,0,0,1,6,3,2,80,80,340,1
+Style: PoltekBox,Arial,62,&H00FFFFFF,&H00FFFFFF,&H5518181B,&H7018181B,-1,0,0,0,100,100,0,0,4,16,0,2,80,80,330,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -158,15 +178,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
             styled_parts: list[str] = []
             for j, item in enumerate(chunk):
-                clean_w = item["word"].upper().replace("{", "").replace("}", "")
+                clean_w = item["word"].replace("{", "").replace("}", "")
                 if j == active_idx:
-                    styled_parts.append(r"{\c&H0026D7FF&\fscx108\fscy108}" + clean_w + r"{\r}")
+                    styled_parts.append(r"{\c&H0015CCFA&}" + clean_w + r"{\r}")
                 else:
                     styled_parts.append(clean_w)
 
             line_text = " ".join(styled_parts)
             events.append(
-                f"Dialogue: 0,{format_ass_time(seg_start)},{format_ass_time(seg_end)},Karaoke,,0,0,0,,{line_text}"
+                f"Dialogue: 0,{format_ass_time(seg_start)},{format_ass_time(seg_end)},PoltekBox,,0,0,0,,{line_text}"
             )
 
     ass_path.write_text(header + "\n".join(events) + "\n", encoding="utf-8")
@@ -284,24 +304,27 @@ async def render_video_job(
         media_path = Path(raw_media) if raw_media else None
         bg_color = scene.get("bg_color", "#0F172A")
 
+        raw_audio = work_dir / f"voice_raw_{idx}.mp3"
         audio_file = work_dir / f"voice_{idx}.mp3"
         srt_file = work_dir / f"voice_{idx}.srt"
         clip_file = work_dir / f"clip_{idx}.mp4"
 
-        # Variasi ringan tempo pembuka agar hook terdengar lebih hidup
-        scene_rate = "+6%" if idx == 1 else "+3%"
-        scene_pitch = "+2Hz" if idx == 1 else "+0Hz"
+        # Tempo natural +0% seperti bercerita santai di @poltek.id
+        scene_rate = "+2%" if idx == 1 else "-1%"
+        scene_pitch = "+1Hz" if idx == 1 else "+0Hz"
 
         await synthesize_tts_with_retry(
             voice_text,
-            audio_file,
+            raw_audio,
             srt_file,
             rate=scene_rate,
             pitch=scene_pitch,
         )
-        dur = get_audio_duration(audio_file)
+        spoken_dur = get_audio_duration(raw_audio)
+        await asyncio.to_thread(add_natural_breath_pause, raw_audio, audio_file, 0.25)
+        total_dur = get_audio_duration(audio_file)
 
-        word_timings = extract_word_timestamps(srt_file, display_text, dur)
+        word_timings = extract_word_timestamps(srt_file, display_text, spoken_dur)
         for wt in word_timings:
             all_word_timings.append(
                 {
@@ -310,12 +333,12 @@ async def render_video_job(
                     "end": wt["end"] + running_offset,
                 }
             )
-        running_offset += dur
+        running_offset += total_dur
 
         await asyncio.to_thread(
             build_scene_clip_sync,
             media_path,
-            dur,
+            total_dur,
             clip_file,
             bg_color,
             idx,
@@ -374,10 +397,9 @@ async def render_video_job(
     ass_escaped = str(ass_path.resolve()).replace("\\", "/").replace(":", "\\:")
 
     if bgm_path and bgm_path.exists():
-        # Mixing vokal hangat + sidechain auto-ducking pada musik latar
         filter_complex = (
             f"[0:v]ass='{ass_escaped}'[v];"
-            f"[1:a]highpass=f=85,equalizer=f=3200:t=q:w=1.5:g=2.5,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180,asplit=2[voice_main][voice_sc];"
+            f"[1:a]highpass=f=85,equalizer=f=3000:t=q:w=1.5:g=2.0,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180,asplit=2[voice_main][voice_sc];"
             f"[2:a]volume=0.22[bgm_raw];"
             f"[bgm_raw][voice_sc]sidechaincompress=threshold=0.03:ratio=5:attack=40:release=350[bgm_ducked];"
             f"[voice_main][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[a]"
