@@ -5,8 +5,10 @@ from pathlib import Path
 from urllib.parse import quote
 import requests
 
-HEADERS = {"User-Agent": "DocumentaryBrollBot/2.0 (contact@example.com)"}
-MIN_VALID_BYTES = 25 * 1024
+HEADERS = {
+    "User-Agent": "AutoShortsBot/1.0 (https://github.com/arzhe07/auto-shorts-bot; contact@arzhe07.dev)"
+}
+MIN_VALID_BYTES = 15 * 1024
 USED_URLS: set[str] = set()
 
 
@@ -23,7 +25,7 @@ def is_valid_media_file(filepath: Path) -> bool:
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, check=True)
         lines = [line.strip() for line in res.stdout.strip().splitlines() if line.strip()]
-        return len(lines) >= 3 and lines[0] == "video" and int(lines[1]) >= 360 and int(lines[2]) >= 360
+        return len(lines) >= 3 and lines[0] == "video" and int(lines[1]) >= 320 and int(lines[2]) >= 320
     except Exception:
         return False
 
@@ -49,7 +51,7 @@ def download_with_retry(url: str, dest_path: Path, timeout: int = 30, retries: i
             if dest_path.exists():
                 dest_path.unlink()
             if attempt < retries:
-                time.sleep(1.5 * attempt)
+                time.sleep(2.0 * attempt)
     return False
 
 
@@ -59,25 +61,22 @@ def simplify_queries(keyword: str) -> list[str]:
     queries = []
     if len(words) >= 2:
         queries.append(" ".join(words[:2]))
-    if len(words) >= 3:
-        queries.append(" ".join(words[-2:]))
     if words:
         queries.append(words[0])
-    queries.extend(["nature documentary", "history museum", "earth aerial"])
-    # Hapus duplikat dengan mempertahankan urutan
+    queries.extend(["nature", "forest", "history", "earth"])
     seen = set()
     return [q for q in queries if not (q in seen or seen.add(q))]
 
 
 def fetch_wikimedia_video(keyword: str, output_dir: Path, scene_id: int) -> Path | None:
-    for query in simplify_queries(keyword):
+    for query in simplify_queries(keyword)[:3]:
         params = {
             "action": "query",
             "format": "json",
             "generator": "search",
             "gsrsearch": f"filetype:video {query}",
             "gsrnamespace": 6,
-            "gsrlimit": 8,
+            "gsrlimit": 6,
             "prop": "imageinfo",
             "iiprop": "url|size|mime",
         }
@@ -97,12 +96,11 @@ def fetch_wikimedia_video(keyword: str, output_dir: Path, scene_id: int) -> Path
                 info = info_list[0]
                 file_url = info.get("url", "")
                 size_bytes = info.get("size", 0)
-                # Batasi maksimal 25MB agar unduhan di GitHub Actions super cepat
-                if not file_url or file_url in USED_URLS or size_bytes > 10 * 1024 * 1024:
+                if not file_url or file_url in USED_URLS or size_bytes > 12 * 1024 * 1024:
                     continue
                 ext = ".webm" if file_url.lower().endswith(".webm") else ".mp4"
                 target = output_dir / f"scene_{scene_id}{ext}"
-                if download_with_retry(file_url, target, timeout=30, retries=1):
+                if download_with_retry(file_url, target, timeout=25, retries=1):
                     return target
         except Exception:
             continue
@@ -152,29 +150,29 @@ def fetch_wikimedia_photo(keyword: str, output_dir: Path, scene_id: int) -> Path
 
 
 def fetch_ai_cinematic_photo(keyword: str, output_dir: Path, scene_id: int) -> Path | None:
-    clean_kw = re.sub(r"[^\w\s,-]", "", keyword).strip() or "ancient history cinematic"
+    clean_kw = re.sub(r"[^\w\s,-]", "", keyword).strip() or "nature documentary"
     prompt = (
         f"{clean_kw}, National Geographic 4k documentary film still, "
-        f"dramatic lighting, rich colors, sharp focus, vertical 9:16"
+        f"dramatic lighting, rich colors, sharp focus"
     )
-    for model_name in ("flux", "turbo"):
-        url = (
-            f"https://image.pollinations.ai/prompt/{quote(prompt)}"
-            f"?width=1080&height=1920&nologo=true&model={model_name}&seed={scene_id * 911}"
-        )
-        target = output_dir / f"scene_{scene_id}.jpg"
-        if download_with_retry(url, target, timeout=40, retries=1):
-            return target
+    time.sleep(2.5)  # Jeda wajib agar tidak terkena rate-limit Pollinations
+    url = (
+        f"https://image.pollinations.ai/prompt/{quote(prompt)}"
+        f"?width=1080&height=1920&nologo=true&seed={scene_id * 733}"
+    )
+    target = output_dir / f"scene_{scene_id}.jpg"
+    if download_with_retry(url, target, timeout=45, retries=2):
+        return target
     return None
 
 
 def fetch_visual_for_scene(scene: dict, output_dir: Path, prefer_ai_art: bool = False) -> Path | None:
     output_dir.mkdir(parents=True, exist_ok=True)
     scene_id = scene["id"]
-    keyword = scene.get("visual_keyword") or "history documentary"
+    keyword = scene.get("visual_keyword") or "nature"
 
-    # Urutan wajib: Video B-Roll MP4/WebM nyata -> Foto Dokumenter AI -> Foto Arsip Wikimedia
-    for provider in (fetch_wikimedia_video, fetch_ai_cinematic_photo, fetch_wikimedia_photo):
+    # Urutan: Video Wikimedia -> Foto Wikimedia (cepat & bebas rate-limit) -> Foto AI
+    for provider in (fetch_wikimedia_video, fetch_wikimedia_photo, fetch_ai_cinematic_photo):
         media_path = provider(keyword, output_dir, scene_id)
         if media_path:
             print(f"[VISUAL OK] Segmen {scene_id} ({keyword}) -> {media_path.name}")
