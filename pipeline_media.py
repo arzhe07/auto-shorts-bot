@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 import edge_tts
 
-VOICE = "id-ID-ArdiNeural"
+VOICE = "id-ID-GadisNeural"
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 
 
@@ -36,7 +36,7 @@ async def synthesize_tts_with_retry(
     audio_path: Path,
     vtt_path: Path,
     voice: str = VOICE,
-    rate: str = "+7%",
+    rate: str = "+2%",
     retries: int = 3,
 ) -> None:
     for attempt in range(1, retries + 1):
