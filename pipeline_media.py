@@ -153,7 +153,7 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Karaoke,Arial,84,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,0,0,1,7,3,5,80,80,0,1
+Style: Karaoke,Arial,74,&H00FFFFFF,&H00FFFFFF,&H00000000,&HB0000000,-1,0,0,0,100,100,0,0,1,6,3,2,80,80,340,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -288,7 +288,7 @@ def build_scene_clip_sync(
             f"crop=2160:3840,"
             f"zoompan=z='min(zoom+0.0008,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
             f":d={total_frames}:s={WIDTH}x{HEIGHT}:fps={FPS},"
-            f"eq=brightness=-0.10:contrast=1.04,"
+            f"eq=brightness=0.0:contrast=1.05:saturation=1.08,"
             f"subtitles='{escaped_ass}',"
             f"format=yuv420p"
         )
