@@ -36,8 +36,33 @@ def get_audio_duration(audio_path: Path) -> float:
     return max(1.5, float(res.stdout.strip()))
 
 
+def estimate_reading_duration(text: str) -> float:
+    # Estimasi durasi baca alami ~2.6 kata per detik + jeda transisi 0.35 detik
+    words = [w for w in text.split() if w.strip()]
+    return max(3.2, min(5.5, len(words) / 2.6 + 0.35))
+
+
+def create_silent_mp3(duration: float, out_mp3: Path) -> None:
+    run_cmd(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=stereo",
+            "-t",
+            f"{duration:.3f}",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "128k",
+            str(out_mp3),
+        ]
+    )
+
+
 def normalize_for_natural_tts(text: str) -> str:
-    # Ubah variasi 'Hah!!, masa sih!?' agar TTS memberi jeda dramatis dan melafalkan 'masa sih' lebih pelan
     cleaned = re.sub(
         r"hah[!?,.\s]*masa\s*sih[!?,.\s]*",
         "Hah!!, ... ma-sa sih!?, ... ",
@@ -424,6 +449,7 @@ async def render_video_job(
     scenes: list[dict],
     work_dir: Path,
     bgm_path: Path | None = None,
+    skip_tts: bool = False,
 ) -> Path:
     work_dir.mkdir(parents=True, exist_ok=True)
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -446,30 +472,37 @@ async def render_video_job(
         srt_file = work_dir / f"voice_{idx}.srt"
         clip_file = work_dir / f"clip_{idx}.mp4"
 
-        used_gemini_tts = False
-        if gemini_key:
-            used_gemini_tts = await asyncio.to_thread(
-                synthesize_gemini_tts_sync,
-                voice_text,
-                raw_audio,
-                gemini_key,
-                idx == 1,
-            )
+        if skip_tts:
+            # Mode CapCut: buat trek audio hening presisi sesuai durasi baca kalimat
+            est_dur = estimate_reading_duration(display_text)
+            await asyncio.to_thread(create_silent_mp3, est_dur, audio_file)
+            spoken_dur = est_dur
+            total_dur = est_dur
+        else:
+            used_gemini_tts = False
+            if gemini_key:
+                used_gemini_tts = await asyncio.to_thread(
+                    synthesize_gemini_tts_sync,
+                    voice_text,
+                    raw_audio,
+                    gemini_key,
+                    idx == 1,
+                )
 
-        if not used_gemini_tts:
-            scene_rate = "-2%" if idx == 1 else "+5%"
-            scene_pitch = "+2Hz" if idx == 1 else "+0Hz"
-            await synthesize_edge_fallback(
-                voice_text,
-                raw_audio,
-                srt_file,
-                rate=scene_rate,
-                pitch=scene_pitch,
-            )
+            if not used_gemini_tts:
+                scene_rate = "-2%" if idx == 1 else "+5%"
+                scene_pitch = "+2Hz" if idx == 1 else "+0Hz"
+                await synthesize_edge_fallback(
+                    voice_text,
+                    raw_audio,
+                    srt_file,
+                    rate=scene_rate,
+                    pitch=scene_pitch,
+                )
 
-        spoken_dur = get_audio_duration(raw_audio)
-        await asyncio.to_thread(add_natural_breath_pause, raw_audio, audio_file, 0.09)
-        total_dur = get_audio_duration(audio_file)
+            spoken_dur = get_audio_duration(raw_audio)
+            await asyncio.to_thread(add_natural_breath_pause, raw_audio, audio_file, 0.09)
+            total_dur = get_audio_duration(audio_file)
 
         badge_segments.append(
             {
@@ -559,13 +592,20 @@ async def render_video_job(
     )
 
     if bgm_path and bgm_path.exists():
-        filter_complex = (
-            f"{progress_overlay};"
-            f"[1:a]highpass=f=85,equalizer=f=3000:t=q:w=1.5:g=2.0,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180,asplit=2[voice_main][voice_sc];"
-            f"[2:a]volume=0.22[bgm_raw];"
-            f"[bgm_raw][voice_sc]sidechaincompress=threshold=0.03:ratio=5:attack=40:release=350[bgm_ducked];"
-            f"[voice_main][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[a]"
-        )
+        if skip_tts:
+            # Mode CapCut: BGM diputar bersih pada volume lembut (18%) tanpa ducking
+            filter_complex = (
+                f"{progress_overlay};"
+                f"[2:a]volume=0.18[a]"
+            )
+        else:
+            filter_complex = (
+                f"{progress_overlay};"
+                f"[1:a]highpass=f=85,equalizer=f=3000:t=q:w=1.5:g=2.0,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180,asplit=2[voice_main][voice_sc];"
+                f"[2:a]volume=0.22[bgm_raw];"
+                f"[bgm_raw][voice_sc]sidechaincompress=threshold=0.03:ratio=5:attack=40:release=350[bgm_ducked];"
+                f"[voice_main][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[a]"
+            )
         run_cmd(
             [
                 "ffmpeg",
