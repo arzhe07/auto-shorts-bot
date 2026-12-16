@@ -17,10 +17,10 @@ class NaturalSegment(BaseModel):
         description="Teks subtitle bersih di layar (10-14 kata) dengan ejaan normal."
     )
     top_badge: str = Field(
-        description="Teks lencana singkat 2-3 kata HURUF KAPITAL untuk kotak sorotan di bagian atas layar (contoh: 'HAH MASA?!', 'FAKTA TERSEMBUNYI', 'TRIK PSIKOLOGI', 'ANGKA GILA', 'PLOT TWIST')."
+        description="Teks lencana singkat 2-3 kata HURUF KAPITAL untuk kartu sorotan di bagian atas layar (contoh: 'HAH MASA?!', 'TRIK SUPERMARKET', 'PSIKOLOGI BELANJA', 'PLOT TWIST', 'TIM MANA KAMU?')."
     )
-    visual_keyword: str = Field(
-        description="1 atau 2 kata benda bahasa Inggris yang sangat konkret dan dramatis untuk visual B-roll/ilustrasi (contoh: 'airplane cockpit', 'supermarket aisle', 'padlock macro', 'human brain neon', 'cat paw')."
+    visual_prompt: str = Field(
+        description="Deskripsi visual adegan spesifik dalam bahasa Inggris (8-12 kata) yang menggambarkan objek dan aksi persis seperti isi kalimat narasi di segmen ini (contoh: 'bright modern supermarket aisle with milk and eggs in far corner')."
     )
 
 
@@ -36,34 +36,28 @@ def generate_offline_fallback(
     clean_text = re.sub(r"\s+", " ", seed_text).strip()
     raw_segments = [
         (
-            f"Hah masa?! Soal {clean_text} ini, ternyata ada alasan tersembunyi yang jarang banget disadari orang.",
-            f"Hah masa?! Soal {clean_text} ini, ternyata ada alasan tersembunyi yang jarang banget disadari orang.",
+            f"Hah masa?! Soal {clean_text} ini, ternyata ada trik tersembunyi yang jarang banget kita sadari.",
+            f"Hah masa?! Soal {clean_text} ini, ternyata ada trik tersembunyi yang jarang banget kita sadari.",
             "HAH MASA?!",
-            "magnifying glass",
+            f"cinematic close up scene illustrating {clean_text}, dramatic lighting",
         ),
         (
-            "Selama ini kita ngiranya ya kebetulan aja, padahal desain di baliknya sudah diperhitungkan matang.",
-            "Selama ini kita ngiranya ya kebetulan aja, padahal desain di baliknya sudah diperhitungkan matang.",
-            "RAHASIA DESAIN",
-            "blueprint design",
+            "Selama ini kita ngiranya ya penataan biasa aja, padahal semuanya sudah diperhitungkan matang.",
+            "Selama ini kita ngiranya ya penataan biasa aja, padahal semuanya sudah diperhitungkan matang.",
+            "BUKAN KEBETULAN",
+            f"architectural layout and psychology design behind {clean_text}, editorial style",
         ),
         (
-            "Jadi ceritanya gini, ada detail kecil yang setiap hari kita lihat tapi sering luput diperhatikan.",
-            "Jadi ceritanya gini, ada detail kecil yang setiap hari kita lihat tapi sering luput diperhatikan.",
-            "DETAIL TERSEMBUNYI",
-            "eye closeup",
+            "Jadi ceritanya gini, otak kita secara otomatis mengikuti alur visual yang sengaja diarahkan.",
+            "Jadi ceritanya gini, otak kita secara otomatis mengikuti alur visual yang sengaja diarahkan.",
+            "TRIK PSIKOLOGI",
+            f"person looking surprised discovering hidden secret about {clean_text}, warm cinematic",
         ),
         (
-            "Gokilnya lagi, trik ini sengaja dirancang mengikuti kebiasaan alami otak dan perilaku manusia.",
-            "Gokilnya lagi, trik ini sengaja dirancang mengikuti kebiasaan alami otak dan perilaku manusia.",
-            "PLOT TWIST",
-            "human brain",
-        ),
-        (
-            "Kalau kamu sendiri, tim yang langsung sadar hal kayak gini atau tim yang baru tahu sekarang?",
-            "Kalau kamu sendiri, tim yang langsung sadar hal kayak gini atau tim yang baru tahu sekarang?",
+            "Kalau kamu sendiri, tim yang belanja sesuai catatan atau tim yang gampang kalap lihat promo?",
+            "Kalau kamu sendiri, tim yang belanja sesuai catatan atau tim yang gampang kalap lihat promo?",
             "TIM MANA KAMU?",
-            "question mark",
+            f"decision choice between two paths for {clean_text}, modern illustration",
         ),
     ]
     return [
@@ -72,7 +66,7 @@ def generate_offline_fallback(
             "narration": item[0],
             "screen_text": item[1],
             "top_badge": item[2],
-            "visual_keyword": item[3],
+            "visual_prompt": item[3],
             "bg_color": "#0F172A",
             "accent_color": "#FACC15",
         }
@@ -95,20 +89,20 @@ Kamu adalah Creative Director & Editor viral untuk kanal short-form vertikal 9:1
 
 Tugas: Ubah topik '{seed_text}' (mode: {mode}) menjadi naskah cerita pendek 50-58 detik yang dipecah menjadi tepat {target_scenes} segmen:
 
-1. SUDUT PANDANG KEJUTAN (ANGLE):
-   - Pilih sudut paling menggigit antara 'everyday_hidden_design', 'hidden_psychology', atau 'butterfly_effect_history'.
+1. KONSISTENSI TOPIK (WAJIB):
+   - Seluruh 11 segmen WAJIB membahas '{seed_text}' dari awal sampai akhir, jangan pernah melenceng ke topik lain.
    - Mulai dari pengalaman sehari-hari penonton agar langsung terasa relevan.
 
 2. STRUKTUR 11 SEGMEN (10-14 KATA PER SEGMEN):
-   - Segmen 1 (Hook Kontras): WAJIB dibuka dengan 'Hah masa?!' lalu langsung lempar perbandingan ekstrem atau fakta kaget.
-   - Segmen 2-4 (Pengalaman Penonton): Gambarkan situasi sehari-hari penonton terkait topik ini.
+   - Segmen 1 (Hook Kontras): WAJIB dibuka dengan 'Hah masa?!' lalu langsung lempar fakta mengejutkan tentang '{seed_text}'.
+   - Segmen 2-4 (Pengalaman Penonton): Gambarkan situasi nyata yang sering dialami penonton terkait '{seed_text}'.
    - Segmen 5-8 (Plot Twist / Rahasia Asli): Ungkap alasan sebenarnya dengan gaya ngobrol santai ('Jadi ceritanya gini...', 'Usut punya usut...', 'Gokilnya lagi...', 'nggak', 'kayak', 'soalnya', 'cuma').
-   - Segmen 9-10 (Fakta Penguat): Tambahkan detail tambahan yang bikin penonton makin takjub.
-   - Segmen 11 (CTA Debat 2 Kubu): Tutup dengan pertanyaan pilihan 2 kubu yang memancing komentar.
+   - Segmen 9-10 (Fakta Penguat): Tambahkan satu detail tambahan yang bikin penonton makin takjub.
+   - Segmen 11 (CTA Debat 2 Kubu): Tutup dengan pertanyaan pilihan 2 kubu yang relevan dengan '{seed_text}'.
 
-3. ELEMEN VISUAL EDITOR:
-   - 'top_badge': 2-3 kata HURUF KAPITAL singkat untuk kartu sorotan di bagian atas layar yang merangkum inti segmen (contoh: 'HAH MASA?!', 'FAKTA GILA', 'TRIK OTAK', 'BUKAN KEBETULAN', 'TIM A ATAU B?').
-   - 'visual_keyword': 1-2 kata benda bahasa Inggris konkret dan berbeda tiap segmen.
+3. KESESUAIAN VISUAL 100% ('visual_prompt'):
+   - Tulis 'visual_prompt' dalam bahasa Inggris (8-12 kata) yang menggambarkan objek, lokasi, dan suasana PERSIS sesuai kalimat narasi segmen tersebut (misal jika narasi bahas susu dan telur di pojok supermarket, tulis: 'grocery shopper walking past colorful snack shelves toward milk fridge at back').
+   - 'top_badge': 2-3 kata HURUF KAPITAL singkat untuk kartu sorotan di atas layar.
    - 'voice_text': atur koma dan titik sebagai jeda napas alami, eja istilah asing/angka secara fonetik Indonesia.
    - 'screen_text': tulis ejaan normal untuk subtitle bawah layar.
 """
@@ -122,7 +116,7 @@ Tugas: Ubah topik '{seed_text}' (mode: {mode}) menjadi naskah cerita pendek 50-5
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
                     response_schema=NaturalStoryPlan,
-                    temperature=0.85,
+                    temperature=0.80,
                 ),
             )
             if not response.text:
@@ -137,7 +131,7 @@ Tugas: Ubah topik '{seed_text}' (mode: {mode}) menjadi naskah cerita pendek 50-5
                     "narration": seg.voice_text.strip(),
                     "screen_text": seg.screen_text.strip(),
                     "top_badge": seg.top_badge.strip().upper(),
-                    "visual_keyword": seg.visual_keyword.strip(),
+                    "visual_prompt": seg.visual_prompt.strip(),
                     "bg_color": "#0F172A",
                     "accent_color": "#FACC15",
                 }
