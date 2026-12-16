@@ -17,11 +17,12 @@ class NaturalSegment(BaseModel):
         description="Teks subtitle bersih di layar (10-14 kata) dengan ejaan normal."
     )
     visual_keyword: str = Field(
-        description="1 atau 2 kata benda bahasa Inggris yang sangat umum dan nyata (contoh: 'owl', 'forest', 'feather', 'night sky', 'soldier', 'coins')."
+        description="1 atau 2 kata benda bahasa Inggris yang sangat umum dan nyata (contoh: 'airplane window', 'supermarket aisle', 'padlock', 'cat paw', 'surgeon')."
     )
 
 
 class NaturalStoryPlan(BaseModel):
+    angle_type: Literal["everyday_hidden_design", "hidden_psychology", "butterfly_effect_history"]
     segments: list[NaturalSegment]
 
 
@@ -32,39 +33,34 @@ def generate_offline_fallback(
     clean_text = re.sub(r"\s+", " ", seed_text).strip()
     raw_segments = [
         (
-            f"Hah masa?! Soal {clean_text} ini, ternyata ada fakta tersembunyi yang jarang banget dibahas.",
-            f"Hah masa?! Soal {clean_text} ini, ternyata ada fakta tersembunyi yang jarang banget dibahas.",
-            "night sky",
-        ),
-        (
-            "Selama ini kita ngiranya ya hal biasa aja, padahal kalau ditelusuri lebih dalam beda jauh.",
-            "Selama ini kita ngiranya ya hal biasa aja, padahal kalau ditelusuri lebih dalam beda jauh.",
+            f"Hah masa?! Soal {clean_text} ini, ternyata ada alasan tersembunyi yang jarang banget disadari orang.",
+            f"Hah masa?! Soal {clean_text} ini, ternyata ada alasan tersembunyi yang jarang banget disadari orang.",
             "magnifying glass",
         ),
         (
-            "Jadi ceritanya gini, ada detail kecil yang sering luput dari perhatian kita sehari-hari.",
-            "Jadi ceritanya gini, ada detail kecil yang sering luput dari perhatian kita sehari-hari.",
-            "nature forest",
+            "Selama ini kita ngiranya ya kebetulan aja, padahal desain di baliknya sudah diperhitungkan matang.",
+            "Selama ini kita ngiranya ya kebetulan aja, padahal desain di baliknya sudah diperhitungkan matang.",
+            "blueprint design",
         ),
         (
-            "Detail inilah yang sebenarnya jadi kunci utama kenapa hal itu bisa terjadi secara alami.",
-            "Detail inilah yang sebenarnya jadi kunci utama kenapa hal itu bisa terjadi secara alami.",
-            "science laboratory",
+            "Jadi ceritanya gini, ada detail kecil yang setiap hari kita lihat tapi sering luput diperhatikan.",
+            "Jadi ceritanya gini, ada detail kecil yang setiap hari kita lihat tapi sering luput diperhatikan.",
+            "eye closeup",
         ),
         (
-            "Banyak peneliti sempat heran sebelum akhirnya menemukan pola tersembunyi di baliknya.",
-            "Banyak peneliti sempat heran sebelum akhirnya menemukan pola tersembunyi di baliknya.",
-            "old library",
+            "Kalau detail ini dihilangkan, efeknya bisa langsung bikin fungsi utamanya berantakan.",
+            "Kalau detail ini dihilangkan, efeknya bisa langsung bikin fungsi utamanya berantakan.",
+            "clock gears",
         ),
         (
-            "Gokilnya lagi, prinsip yang sama ternyata juga menginspirasi banyak teknologi modern sekarang.",
-            "Gokilnya lagi, prinsip yang sama ternyata juga menginspirasi banyak teknologi modern sekarang.",
-            "modern technology",
+            "Gokilnya lagi, trik ini sengaja dirancang mengikuti kebiasaan alami otak dan perilaku manusia.",
+            "Gokilnya lagi, trik ini sengaja dirancang mengikuti kebiasaan alami otak dan perilaku manusia.",
+            "human brain",
         ),
         (
-            "Kalau kamu baru dengar fakta unik ini, coba tulis pendapat kamu di kolom komentar ya.",
-            "Kalau kamu baru dengar fakta unik ini, coba tulis pendapat kamu di kolom komentar ya.",
-            "earth planet",
+            "Kalau kamu sendiri, tim yang langsung sadar hal kayak gini atau tim yang baru tahu sekarang?",
+            "Kalau kamu sendiri, tim yang langsung sadar hal kayak gini atau tim yang baru tahu sekarang?",
+            "question mark",
         ),
     ]
     return [
@@ -88,23 +84,29 @@ def generate_scenes_data(
 ) -> list[dict]:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
-        print("[ERROR] GEMINI_API_KEY kosong di GitHub Secrets!")
         return generate_offline_fallback(seed_text, mode=mode)
 
     producer_prompt = f"""
-Kamu adalah kreator konten cerita pendek Indonesia bergaya ngobrol santai (mirip gaya penceritaan @tahukahanda22), bukan pembaca berita dan bukan robot AI.
+Kamu adalah Creative Producer viral untuk kanal short-form vertikal 9:16 bernama 'HAH!' (TikTok, YouTube Shorts, Instagram Reels).
 
-Buatkan cerita pendek berdurasi 50-58 detik khusus membahas topik: '{seed_text}' (mode: {mode}), dipecah menjadi tepat {target_scenes} segmen:
+Tugas: Ubah topik '{seed_text}' (mode: {mode}) menjadi naskah cerita pendek 50-58 detik yang dipecah menjadi tepat {target_scenes} segmen:
 
-ATURAN WAJIB:
-1. Fokus 100% membahas fakta nyata, sains, atau sejarah spesifik tentang '{seed_text}'.
-2. DILARANG memakai kata urutan kaku ('Pertama', 'Kedua', 'Ketiga', 'Selain itu', 'Kesimpulannya') atau kata baku ('mekanisme', 'fenomena', 'signifikan').
-3. Gunakan bahasa lisan sehari-hari yang hidup: 'Jadi ceritanya gini...', 'Nah yang bikin geleng-geleng...', 'Usut punya usut...', 'Gokilnya lagi...', 'nggak', 'kayak', 'soalnya', 'cuma', 'loh'.
-4. Segmen 1 wajib dibuka dengan ekspresi heran 'Hah masa?!...' diikuti inti misteri dari '{seed_text}'.
-5. Segmen terakhir ditutup dengan ajakan ngobrol santai ke kolom komentar.
-6. Pada 'voice_text' (10-14 kata): atur koma dan titik sebagai jeda napas alami, dan eja kata asing secara fonetik Indonesia.
-7. Pada 'screen_text' (10-14 kata): tulis ejaan normal untuk subtitle layar.
-8. Pada 'visual_keyword': tulis 1 atau 2 kata benda bahasa Inggris yang sangat umum dan berbeda tiap segmen (misal: 'owl flying', 'feather closeup', 'dark forest', 'airplane wing', 'microphone').
+1. SUDUT PANDANG KEJUTAN (ANGLE):
+   - Pilih sudut paling menggigit antara 'everyday_hidden_design' (fungsi rahasia benda sehari-hari), 'hidden_psychology' (trik psikologi tersembunyi), atau 'butterfly_effect_history' (sejarah unik yang berdampak ke hari ini).
+   - Mulai dari pengalaman sehari-hari penonton agar langsung terasa relevan, BUKAN dari definisi buku teks.
+
+2. STRUKTUR 11 SEGMEN (10-14 KATA PER SEGMEN):
+   - Segmen 1 (Hook Kontras): WAJIB dibuka dengan 'Hah masa?!' lalu langsung lempar perbandingan ekstrem atau fakta yang memancing rasa kaget.
+   - Segmen 2-4 (Pengalaman Penonton): Gambarkan situasi yang sering dialami penonton terkait topik ini.
+   - Segmen 5-8 (Plot Twist / Rahasia Asli): Ungkap alasan sebenarnya dengan gaya ngobrol santai ('Jadi ceritanya gini...', 'Usut punya usut...', 'Gokilnya lagi...', 'nggak', 'kayak', 'soalnya', 'cuma').
+   - Segmen 9-10 (Fakta Penguat): Tambahkan satu detail tambahan yang bikin penonton makin takjub.
+   - Segmen 11 (CTA Debat 2 Kubu): WAJIB tutup dengan pertanyaan pilihan 2 kubu yang memancing komentar (contoh: 'Kamu termasuk tim A atau tim B?').
+
+3. ATURAN ANTI-AI & TEKNIS:
+   - DILARANG memakai kata urutan kaku ('Pertama', 'Kedua', 'Ketiga', 'Selain itu', 'Kesimpulannya') atau kata baku ('mekanisme', 'fenomena', 'signifikan').
+   - Pada 'voice_text': atur koma dan titik sebagai jeda napas alami, eja istilah asing/angka secara fonetik Indonesia.
+   - Pada 'screen_text': tulis ejaan normal yang bersih untuk subtitle layar.
+   - Pada 'visual_keyword': tulis 1-2 kata benda bahasa Inggris konkret dan berbeda di setiap segmen untuk pencarian video/foto dokumenter.
 """
 
     client = genai.Client(api_key=api_key)
@@ -116,7 +118,7 @@ ATURAN WAJIB:
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
                     response_schema=NaturalStoryPlan,
-                    temperature=0.82,
+                    temperature=0.85,
                 ),
             )
             if not response.text:
@@ -125,7 +127,7 @@ ATURAN WAJIB:
             if not parsed.segments:
                 raise ValueError("Daftar segmen kosong.")
 
-            print(f"[GEMINI OK] Berhasil menyusun {len(parsed.segments)} segmen naskah.")
+            print(f"[GEMINI OK] Angle: {parsed.angle_type} | Segmen: {len(parsed.segments)}")
             return [
                 {
                     "id": idx,
