@@ -4,17 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       topic:
-        description: "Topik video atau teks kutipan/lirik"
+        description: 'Topik atau kutipan video'
         required: true
-        default: "Fakta unik alam semesta"
+        default: 'Kenapa tombol snooze alarm HP selalu 9 menit'
       mode:
-        description: "Mode naskah (topic untuk edukasi, quote untuk kutipan/lirik)"
-        required: false
+        description: 'Mode produksi'
+        required: true
+        default: 'topic'
         type: choice
         options:
           - topic
           - quote
-        default: "topic"
+          - idea
+          - auto
+
 
 jobs:
   build-video:
