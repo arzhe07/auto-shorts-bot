@@ -114,7 +114,6 @@ def fetch_visual_for_scene(scene: dict, output_dir: Path, prefer_ai_art: bool = 
         if is_valid_visual_file(existing):
             return existing
 
-    # Prioritaskan foto dokumenter nyata terlebih dahulu, lalu fallback foto dokumenter AI
     for provider in (fetch_wikimedia_photo, fetch_documentary_ai_photo):
         img_path = provider(keyword, output_dir, scene_id)
         if img_path:
