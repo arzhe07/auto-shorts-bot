@@ -9,17 +9,21 @@ from pydantic import BaseModel, Field
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 
-class BrollScene(BaseModel):
-    narration: str = Field(
-        description="Narasi sulih suara bahasa Indonesia percakapan santai (7-11 kata per segmen) yang mengalir alami seperti cerita teman, tanpa tanda hubung panjang."
+class OptimizedSegment(BaseModel):
+    voice_text: str = Field(
+        description="Teks khusus sulih suara TTS (7-11 kata). Gunakan ejaan fonetik bahasa Indonesia untuk singkatan/istilah asing (misal: 'ji pi es', 'wai fai', 'saleri', 'seribu sembilan ratus empat puluh lima'), bertanda baca koma/titik presisi, tanpa simbol aneh atau tanda hubung panjang."
+    )
+    screen_text: str = Field(
+        description="Teks subtitle bersih untuk layar (7-11 kata) dengan penulisan alami (misal: 'GPS', 'WiFi', 'salary', '1945')."
     )
     visual_keyword: str = Field(
-        description="Kata kunci pencarian rekaman B-roll dokumenter/sinematik dalam bahasa Inggris yang spesifik dan hidup (3-5 kata), misal: 'meerkat standing desert wildlife' atau 'ancient roman ruins sunset'."
+        description="Kata kunci pencarian foto/rekaman B-roll nyata dalam bahasa Inggris (3-5 kata spesifik), misal: 'roman silver coins ancient history'."
     )
 
 
-class DocumentaryScriptPlan(BaseModel):
-    scenes: list[BrollScene]
+class ProductionScriptPlan(BaseModel):
+    angle_used: Literal["mitos_vs_fakta", "hidden_history", "cara_kerja_tersembunyi"]
+    segments: list[OptimizedSegment]
 
 
 def generate_offline_fallback(
@@ -27,56 +31,85 @@ def generate_offline_fallback(
     mode: Literal["topic", "quote"] = "topic",
 ) -> list[dict]:
     clean_text = re.sub(r"\s+", " ", seed_text).strip()
-    raw_scenes = [
-        (f"Tau nggak sih? Di balik {clean_text}, ternyata ada fakta tersembunyi yang bikin kita geleng-geleng kepala.", "mysterious ancient history documentary dark"),
-        ("Banyak orang mengira semuanya terjadi secara kebetulan, padahal sejarah mencatat hal yang jauh berbeda.", "old historical map magnifying glass"),
-        ("Pertama, pernah nggak kamu perhatiin detail kecil yang sering dilewatkan hampir semua orang ini?", "close up eye observation cinematic"),
-        ("Detail ini ternyata berfungsi sebagai mekanisme perlindungan alami yang dirancang sangat presisi.", "nature wildlife close up macro"),
-        ("Kedua, ada rahasia di balik cara kerjanya yang justru bertolak belakang dari anggapan umum.", "ancient architecture sunlight shadow"),
-        ("Para peneliti menemukan bahwa pola ini sudah bertahan ratusan tahun tanpa banyak berubah.", "scientist researcher library archive"),
-        ("Ketiga, bagian paling mengejutkan adalah dampak berantainya yang masih terasa sampai hari ini.", "modern city time lapse dusk"),
-        ("Kecil-kecil begini, ternyata perannya jauh lebih besar daripada yang terlihat di permukaan.", "dramatic clouds golden hour"),
-        (f"Nah menurut kamu, fakta mana nih dari {clean_text} yang paling bikin kamu kaget? Tulis di komentar ya.", "person thinking sunset horizon"),
+    raw_segments = [
+        (
+            f"Hah masa?! Di balik {clean_text}, ternyata ada fakta tersembunyi yang bikin kaget.",
+            f"Hah masa?! Di balik {clean_text}, ternyata ada fakta tersembunyi yang bikin kaget.",
+            "mysterious ancient history documentary dark",
+        ),
+        (
+            "Banyak orang mengira semuanya terjadi kebetulan, padahal catatan sejarah berkata lain.",
+            "Banyak orang mengira semuanya terjadi kebetulan, padahal catatan sejarah berkata lain.",
+            "old historical map magnifying glass",
+        ),
+        (
+            "Pertama, coba perhatikan detail kecil yang sering dilewatkan hampir semua orang ini.",
+            "Pertama, coba perhatikan detail kecil yang sering dilewatkan hampir semua orang ini.",
+            "close up eye observation cinematic",
+        ),
+        (
+            "Detail ini sebenarnya berfungsi sebagai mekanisme perlindungan yang dirancang sangat presisi.",
+            "Detail ini sebenarnya berfungsi sebagai mekanisme perlindungan yang dirancang sangat presisi.",
+            "nature wildlife close up macro",
+        ),
+        (
+            "Kedua, rahasia cara kerjanya justru bertolak belakang dari anggapan umum selama ini.",
+            "Kedua, rahasia cara kerjanya justru bertolak belakang dari anggapan umum selama ini.",
+            "ancient architecture sunlight shadow",
+        ),
+        (
+            "Para peneliti menemukan pola ini sudah bertahan ratusan tahun tanpa banyak berubah.",
+            "Para peneliti menemukan pola ini sudah bertahan ratusan tahun tanpa banyak berubah.",
+            "scientist researcher library archive",
+        ),
+        (
+            "Ketiga, dampak berantainya ternyata masih terasa langsung dalam kehidupan kita hari ini.",
+            "Ketiga, dampak berantainya ternyata masih terasa langsung dalam kehidupan kita hari ini.",
+            "modern city time lapse dusk",
+        ),
+        (
+            f"Nah menurut kamu, bagian mana dari {clean_text} yang paling bikin melongo? Tulis di komentar ya.",
+            f"Nah menurut kamu, bagian mana dari {clean_text} yang paling bikin melongo? Tulis di komentar ya.",
+            "person thinking sunset horizon",
+        ),
     ]
     return [
         {
             "id": idx,
             "narration": item[0],
-            "visual_keyword": item[1],
+            "screen_text": item[1],
+            "visual_keyword": item[2],
             "bg_color": "#0F172A",
             "accent_color": "#FACC15",
         }
-        for idx, item in enumerate(raw_scenes, start=1)
+        for idx, item in enumerate(raw_segments, start=1)
     ]
 
 
 def generate_scenes_data(
     seed_text: str,
     mode: Literal["topic", "quote"] = "topic",
-    target_scenes: int = 12,
+    target_scenes: int = 11,
     retries: int = 2,
 ) -> list[dict]:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         return generate_offline_fallback(seed_text, mode=mode)
 
-    producer_brief = f"""
-Kamu adalah Professional Creative Producer untuk kanal short-form vertikal 9:16 (TikTok, YouTube Shorts, Instagram Reels) bertema Wawasan, Sejarah Tersembunyi (Hidden History), dan Hidden Knowledge yang membuat penonton otomatis bergumam 'HAH?! Serius?!'.
-
-Gaya penceritaan dan struktur wajib mengikuti referensi dokumenter viral (@tahukahanda22):
-1. Durasi target: 45-58 detik total (pecah menjadi tepat {target_scenes} segmen pendek agar visual B-roll berganti dinamis setiap 3-4 detik!).
-2. Pola Naskah Wajib:
-   - Segmen 1-2 (Hook Rasa Penasaran): Buka dengan sapaan akrab seperti 'Tau nggak sih?...' atau pertanyaan visual yang langsung memancing rasa penasaran terhadap '{seed_text}'.
-   - Segmen 3-5 (Fakta Pertama - Lapisan Luar): Jelaskan ciri unik atau detail yang sering salah dipahami orang.
-   - Segmen 6-8 (Fakta Kedua - Plot Twist / Hidden Knowledge): Ungkap rahasia mengejutkan, sejarah tersembunyi, atau mekanisme tidak terduga di baliknya.
-   - Segmen 9-10 (Fakta Ketiga - Dampak / Skala Luar Biasa): Tambahkan satu fakta lagi yang memperkuat kesan 'kecil-kecil tapi luar biasa' atau 'ternyata selama ini kita keliru'.
-   - Segmen 11 (Rangkuman Singkat): Satu kalimat punchline berkesan.
-   - Segmen 12 (CTA Komentar Alami): Tutup dengan pertanyaan santai seperti 'Nah menurut kamu, fakta mana nih yang paling keren? Tulis pendapat kamu di kolom komentar ya.'
-3. Gaya Bahasa:
-   - Bahasa Indonesia percakapan sehari-hari yang renyah dan mengalir ('nggak', 'kayak', 'ternyata', 'padahal', 'cuman', 'loh').
-   - Setiap segmen berisi 7-11 kata saja agar tempo cepat dan tidak membosankan. DILARANG memakai tanda hubung panjang.
-4. Pengarah Visual (visual_keyword):
-   - Tulis kata kunci pencarian rekaman nyata/sinematik dalam bahasa Inggris (3-5 kata) yang menggambarkan aksi atau objek nyata per segmen (hindari kata abstrak).
+    producer_prompt = f"""
+Kamu adalah tim produksi konten vertikal 9:16 (YouTube Shorts, TikTok, Instagram Reels) yang menggabungkan tiga keahlian:
+1. YOUTUBE RESEARCH: Pilih sudut pandang paling memancing rasa penasaran dari topik '{seed_text}' (mode: {mode}) antara 'mitos_vs_fakta', 'hidden_history', atau 'cara_kerja_tersembunyi' untuk memicu momen 'HAH?! Serius?!'.
+2. SCRIPT CREATOR HAH: Pecah naskah menjadi tepat {target_scenes} segmen pendek (durasi total 45-55 detik, masing-masing 7-11 kata agar B-roll berganti tiap 3-4 detik).
+   - Segmen 1-2: Hook pembuka wajib diawali ekspresi kaget 'Hah masa?!...' diikuti fakta kontras atau pertanyaan tajam tanpa basa-basi (DILARANG memakai 'Tau nggak sih').
+   - Segmen 3-5: Anggapan umum atau lapisan permukaan.
+   - Segmen 6-8: Plot twist / rahasia tersembunyi yang mengejutkan.
+   - Segmen 9-10: Fakta pendukung / dampak nyata hari ini.
+   - Segmen 11: Pertanyaan ringan pemancing komentar.
+   Gunakan bahasa Indonesia percakapan lisan yang renyah ('nggak', 'ternyata', 'padahal', 'cuma', 'kayak'). DILARANG memakai tanda hubung panjang.
+3. AI VOICE OPTIMIZER:
+   - Pada 'voice_text', ubah semua singkatan, angka tahun, dan istilah asing menjadi ejaan fonetik bahasa Indonesia agar tidak salah baca oleh mesin TTS (contoh: 'GPS' -> 'ji pi es', 'WiFi' -> 'wai fai', 'salary' -> 'saleri', '1990' -> 'seribu sembilan ratus sembilan puluh'). Atur koma dan titik sebagai jeda napas alami.
+   - Pada 'screen_text', pertahankan ejaan asli yang enak dibaca di layar.
+   - Pada 'visual_keyword', tulis 3-5 kata kunci bahasa Inggris konkret untuk mencari foto/B-roll dokumenter nyata.
 """
 
     client = genai.Client(api_key=api_key)
@@ -84,31 +117,32 @@ Gaya penceritaan dan struktur wajib mengikuti referensi dokumenter viral (@tahuk
         try:
             response = client.models.generate_content(
                 model=GEMINI_MODEL,
-                contents=producer_brief,
+                contents=producer_prompt,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
-                    response_schema=DocumentaryScriptPlan,
-                    temperature=0.75,
+                    response_schema=ProductionScriptPlan,
+                    temperature=0.72,
                 ),
             )
             if not response.text:
                 raise ValueError("Respons Gemini API kosong.")
-            parsed = DocumentaryScriptPlan.model_validate_json(response.text)
-            if not parsed.scenes:
+            parsed = ProductionScriptPlan.model_validate_json(response.text)
+            if not parsed.segments:
                 raise ValueError("Daftar segmen kosong.")
 
             return [
                 {
                     "id": idx,
-                    "narration": sc.narration.strip(),
-                    "visual_keyword": sc.visual_keyword.strip(),
+                    "narration": seg.voice_text.strip(),
+                    "screen_text": seg.screen_text.strip(),
+                    "visual_keyword": seg.visual_keyword.strip(),
                     "bg_color": "#0F172A",
                     "accent_color": "#FACC15",
                 }
-                for idx, sc in enumerate(parsed.scenes, start=1)
+                for idx, seg in enumerate(parsed.segments, start=1)
             ]
         except Exception as exc:
-            print(f"[PERINGATAN] Creative Producer percobaan {attempt} gagal: {exc}")
+            print(f"[PERINGATAN] Produksi naskah percobaan {attempt} gagal: {exc}")
             if attempt < retries:
                 time.sleep(2.0 * attempt)
 
