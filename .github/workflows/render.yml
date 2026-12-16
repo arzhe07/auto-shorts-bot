@@ -46,12 +46,12 @@ jobs:
       - name: Jalankan Render Video dan Rekam Log
         id: render_step
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-          VIDEO_TOPIC: ${{ github.event.inputs.topic }}
-          VIDEO_MODE: ${{ github.event.inputs.mode }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          VIDEO_TOPIC: ${{ github.event.client_payload.topic }}
+          VIDEO_MODE: ${{ github.event.client_payload.mode }}
           HF_HUB_DISABLE_TELEMETRY: "1"
         run: |
           set -o pipefail
