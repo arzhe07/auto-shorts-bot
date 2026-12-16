@@ -6,8 +6,8 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
 
-PRIMARY_MODEL = "gemini-2.5-flash"
-BACKUP_MODEL = "gemini-2.5-flash-lite"
+PRIMARY_MODEL = "gemini-3.5-flash-lite"
+BACKUP_MODEL = "gemini-3.5-flash"
 
 
 class ViralSegment(BaseModel):
