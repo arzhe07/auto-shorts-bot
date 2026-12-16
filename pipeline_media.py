@@ -41,8 +41,8 @@ async def synthesize_tts_with_retry(
     audio_path: Path,
     vtt_path: Path,
     voice: str = VOICE,
-    rate: str = "+0%",
-    pitch: str = "+0Hz",
+    rate: str = "+15%",
+    pitch: str = "-2Hz",
     retries: int = 3,
 ) -> None:
     spoken_text = normalize_for_natural_tts(text)
@@ -71,7 +71,7 @@ async def synthesize_tts_with_retry(
             await asyncio.sleep(1.5 * attempt)
 
 
-def add_natural_breath_pause(raw_mp3: Path, padded_mp3: Path, pause_sec: float = 0.25) -> None:
+def add_natural_breath_pause(raw_mp3: Path, padded_mp3: Path, pause_sec: float = 0.06) -> None:
     # Menambahkan jeda hening 0.25 detik di akhir kalimat ala narator @poltek.id
     run_cmd(
         [
