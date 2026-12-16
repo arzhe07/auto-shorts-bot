@@ -20,7 +20,7 @@ async def main() -> None:
 
     print(f"[MULAI] Mode: {mode.upper()} | Masukan: {topic}")
 
-    scenes = generate_scenes_data(seed_text=topic, mode=mode, target_scenes=5)
+    scenes = generate_scenes_data(seed_text=topic, mode=mode, target_scenes=10)
 
     for scene in scenes:
         downloaded = fetch_visual_for_scene(
