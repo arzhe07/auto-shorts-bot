@@ -33,6 +33,22 @@ class ViralStoryPlan(BaseModel):
     segments: list[ViralSegment]
 
 
+class ContentIdeaItem(BaseModel):
+    category: str = Field(
+        description="Kategori singkat (contoh: 'Psikologi Sehari-hari', 'Desain Tersembunyi', 'Sejarah Unik')."
+    )
+    topic_command: str = Field(
+        description="Judul topik spesifik dalam bahasa Indonesia untuk perintah /buat (10-16 kata, jelas dan memicu rasa penasaran)."
+    )
+    plot_twist_summary: str = Field(
+        description="Bocoran singkat 1 kalimat plot twist utama yang bikin penonton bergumam 'Hah masa?!'."
+    )
+
+
+class ViralIdeaBatch(BaseModel):
+    ideas: list[ContentIdeaItem]
+
+
 def generate_scenes_data(
     seed_text: str,
     mode: Literal["topic", "quote"] = "topic",
@@ -110,14 +126,6 @@ ATURAN VISUAL & AUDIO:
                 time.sleep(3.0 * attempt)
 
     raise RuntimeError(f"Gagal menghasilkan naskah dari Gemini API setelah {retries}x percobaan: {last_err}")
-    class ContentIdeaItem(BaseModel):
-    category: str = Field(description="Kategori singkat (contoh: 'Psikologi Sehari-hari', 'Desain Tersembunyi', 'Sejarah Unik').")
-    topic_command: str = Field(description="Judul topik spesifik dalam bahasa Indonesia untuk perintah /buat (10-16 kata, jelas dan memicu rasa penasaran).")
-    plot_twist_summary: str = Field(description="Bocoran singkat 1 kalimat plot twist utama yang bikin penonton bergumam 'Hah masa?!'.")
-
-
-class ViralIdeaBatch(BaseModel):
-    ideas: list[ContentIdeaItem]
 
 
 def generate_viral_ideas(category_hint: str = "", count: int = 5) -> list[dict]:
@@ -166,4 +174,3 @@ ATURAN WAJIB:
                 time.sleep(2.0 * attempt)
 
     raise RuntimeError("Gagal membuat daftar ide konten dari Gemini API.")
-
