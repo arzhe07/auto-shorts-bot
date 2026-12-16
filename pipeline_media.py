@@ -1,6 +1,4 @@
 import asyncio
-import json
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -31,17 +29,31 @@ def get_audio_duration(audio_path: Path) -> float:
     return max(1.5, float(res.stdout.strip()))
 
 
+def normalize_for_natural_tts(text: str) -> str:
+    # Mengubah elipsis berlebihan menjadi jeda koma natural agar intonasi tidak patah-patah
+    cleaned = re.sub(r"\.{2,}", ", ", text)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
 async def synthesize_tts_with_retry(
     text: str,
     audio_path: Path,
     vtt_path: Path,
     voice: str = VOICE,
-    rate: str = "+2%",
+    rate: str = "+4%",
+    pitch: str = "+1Hz",
     retries: int = 3,
 ) -> None:
+    spoken_text = normalize_for_natural_tts(text)
     for attempt in range(1, retries + 1):
         try:
-            communicate = edge_tts.Communicate(text, voice=voice, rate=rate)
+            communicate = edge_tts.Communicate(
+                spoken_text,
+                voice=voice,
+                rate=rate,
+                pitch=pitch,
+            )
             submaker = edge_tts.SubMaker()
             with open(audio_path, "wb") as audio_file:
                 async for chunk in communicate.stream():
@@ -276,7 +288,17 @@ async def render_video_job(
         srt_file = work_dir / f"voice_{idx}.srt"
         clip_file = work_dir / f"clip_{idx}.mp4"
 
-        await synthesize_tts_with_retry(voice_text, audio_file, srt_file)
+        # Variasi ringan tempo pembuka agar hook terdengar lebih hidup
+        scene_rate = "+6%" if idx == 1 else "+3%"
+        scene_pitch = "+2Hz" if idx == 1 else "+0Hz"
+
+        await synthesize_tts_with_retry(
+            voice_text,
+            audio_file,
+            srt_file,
+            rate=scene_rate,
+            pitch=scene_pitch,
+        )
         dur = get_audio_duration(audio_file)
 
         word_timings = extract_word_timestamps(srt_file, display_text, dur)
@@ -352,6 +374,14 @@ async def render_video_job(
     ass_escaped = str(ass_path.resolve()).replace("\\", "/").replace(":", "\\:")
 
     if bgm_path and bgm_path.exists():
+        # Mixing vokal hangat + sidechain auto-ducking pada musik latar
+        filter_complex = (
+            f"[0:v]ass='{ass_escaped}'[v];"
+            f"[1:a]highpass=f=85,equalizer=f=3200:t=q:w=1.5:g=2.5,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180,asplit=2[voice_main][voice_sc];"
+            f"[2:a]volume=0.22[bgm_raw];"
+            f"[bgm_raw][voice_sc]sidechaincompress=threshold=0.03:ratio=5:attack=40:release=350[bgm_ducked];"
+            f"[voice_main][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[a]"
+        )
         run_cmd(
             [
                 "ffmpeg",
@@ -365,7 +395,7 @@ async def render_video_job(
                 "-i",
                 str(bgm_path),
                 "-filter_complex",
-                f"[0:v]ass='{ass_escaped}'[v];[2:a]volume=0.14[bgm];[1:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[a]",
+                filter_complex,
                 "-map",
                 "[v]",
                 "-map",
