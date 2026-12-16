@@ -30,7 +30,6 @@ def get_audio_duration(audio_path: Path) -> float:
 
 
 def normalize_for_natural_tts(text: str) -> str:
-    # Mengubah elipsis menjadi tanda koma agar jeda napas terdengar organik
     cleaned = re.sub(r"\.{2,}", ", ", text)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned
@@ -41,8 +40,8 @@ async def synthesize_tts_with_retry(
     audio_path: Path,
     vtt_path: Path,
     voice: str = VOICE,
-    rate: str = "+15%",
-    pitch: str = "-2Hz",
+    rate: str = "+4%",
+    pitch: str = "-5Hz",
     retries: int = 3,
 ) -> None:
     spoken_text = normalize_for_natural_tts(text)
@@ -71,8 +70,7 @@ async def synthesize_tts_with_retry(
             await asyncio.sleep(1.5 * attempt)
 
 
-def add_natural_breath_pause(raw_mp3: Path, padded_mp3: Path, pause_sec: float = 0.06) -> None:
-    # Menambahkan jeda hening 0.25 detik di akhir kalimat ala narator @poltek.id
+def add_natural_breath_pause(raw_mp3: Path, padded_mp3: Path, pause_sec: float = 0.14) -> None:
     run_cmd(
         [
             "ffmpeg",
@@ -146,8 +144,14 @@ def format_ass_time(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
-def generate_karaoke_ass(word_timings: list[dict], ass_path: Path) -> None:
-    # Gaya @poltek.id: Kotak latar gelap semi-transparan (BorderStyle=4), huruf Sentence Case tebal putih + sorotan kuning emas
+def generate_layered_ass(
+    word_timings: list[dict],
+    badge_segments: list[dict],
+    ass_path: Path,
+) -> None:
+    # Menggabungkan 2 lapisan grafis:
+    # 1. TopBadge: Kartu sorotan kuning emas di sepertiga atas layar (MarginV=230, Alignment=8)
+    # 2. PoltekBox: Subtitle karaoke kotak gelap di sepertiga bawah layar (MarginV=330, Alignment=2)
     header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -157,12 +161,23 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: PoltekBox,Arial,62,&H00FFFFFF,&H00FFFFFF,&H5518181B,&H7018181B,-1,0,0,0,100,100,0,0,4,16,0,2,80,80,330,1
+Style: PoltekBox,Arial,62,&H00FFFFFF,&H00FFFFFF,&H5518181B,&H7518181B,-1,0,0,0,100,100,0,0,4,16,0,2,80,80,330,1
+Style: TopBadge,Arial,44,&H00111827,&H00111827,&H0015CCFA,&HFF15CCFA,-1,0,0,0,100,100,2,0,4,18,0,8,80,80,220,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     events: list[str] = []
+
+    # Lapisan 1: Lencana sorotan atas per segmen
+    for bseg in badge_segments:
+        badge_txt = bseg["badge"].replace("{", "").replace("}", "").strip()
+        if badge_txt:
+            events.append(
+                f"Dialogue: 1,{format_ass_time(bseg['start'])},{format_ass_time(bseg['end'])},TopBadge,,0,0,0,,{badge_txt}"
+            )
+
+    # Lapisan 2: Subtitle karaoke bawah layar
     chunk_size = 3
     for i in range(0, len(word_timings), chunk_size):
         chunk = word_timings[i : i + chunk_size]
@@ -180,7 +195,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             for j, item in enumerate(chunk):
                 clean_w = item["word"].replace("{", "").replace("}", "")
                 if j == active_idx:
-                    styled_parts.append(r"{\c&H0015CCFA&}" + clean_w + r"{\r}")
+                    styled_parts.append(r"{\c&H0015CCFA&\fscx106\fscy106}" + clean_w + r"{\r}")
                 else:
                     styled_parts.append(clean_w)
 
@@ -200,13 +215,16 @@ def build_scene_clip_sync(
     scene_index: int = 1,
 ) -> None:
     dur_str = f"{duration:.3f}"
+    # Grading sinematik + vignette gelap di pinggir layar agar teks makin kontras
+    cinematic_grade = "eq=brightness=-0.02:contrast=1.12:saturation=1.16,vignette=PI/4.5,format=yuv420p"
+
     if media_path and media_path.exists():
         ext = media_path.suffix.lower()
         if ext in (".mp4", ".mov", ".webm", ".mkv"):
             vf = (
                 f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
                 f"crop={WIDTH}:{HEIGHT},fps={FPS},"
-                f"eq=brightness=0.0:contrast=1.05:saturation=1.08,format=yuv420p"
+                f"{cinematic_grade}"
             )
             cmd = [
                 "ffmpeg",
@@ -232,16 +250,34 @@ def build_scene_clip_sync(
             return
         else:
             frames = max(45, int(round(duration * FPS)))
-            zoom_expr = (
-                "min(zoom+0.0009,1.14)"
-                if scene_index % 2 == 1
-                else "if(eq(on,1),1.14,max(zoom-0.0009,1.0))"
-            )
+            # 4 Variasi gerak kamera dinamis ala editor profesional
+            mode_cam = scene_index % 4
+            if mode_cam == 1:
+                # Punch-in cepat lalu zoom halus
+                zoom_expr = "if(lte(on,6),1.0+0.015*on,min(zoom+0.0008,1.18))"
+                x_expr = "iw/2-(iw/zoom/2)"
+                y_expr = "ih/2-(ih/zoom/2)"
+            elif mode_cam == 2:
+                # Geser kamera dari kiri ke kanan (Pan Right)
+                zoom_expr = "1.15"
+                x_expr = f"(iw-iw/zoom)*(on/{frames})"
+                y_expr = "ih/2-(ih/zoom/2)"
+            elif mode_cam == 3:
+                # Geser kamera dari kanan ke kiri (Pan Left)
+                zoom_expr = "1.15"
+                x_expr = f"(iw-iw/zoom)*(1-on/{frames})"
+                y_expr = "ih/2-(ih/zoom/2)"
+            else:
+                # Zoom out dramatis
+                zoom_expr = "if(eq(on,1),1.18,max(zoom-0.0012,1.02))"
+                x_expr = "iw/2-(iw/zoom/2)"
+                y_expr = "ih/2-(ih/zoom/2)"
+
             vf = (
                 f"scale=1620:2880:force_original_aspect_ratio=increase,"
                 f"crop=1620:2880,"
-                f"zoompan=z='{zoom_expr}':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={WIDTH}x{HEIGHT}:fps={FPS},"
-                f"eq=brightness=0.0:contrast=1.05:saturation=1.08,format=yuv420p"
+                f"zoompan=z='{zoom_expr}':d={frames}:x='{x_expr}':y='{y_expr}':s={WIDTH}x{HEIGHT}:fps={FPS},"
+                f"{cinematic_grade}"
             )
             cmd = [
                 "ffmpeg",
@@ -295,11 +331,13 @@ async def render_video_job(
     clip_paths: list[Path] = []
     audio_paths: list[Path] = []
     all_word_timings: list[dict] = []
+    badge_segments: list[dict] = []
     running_offset = 0.0
 
     for idx, scene in enumerate(scenes, start=1):
         voice_text = scene["narration"]
         display_text = scene.get("screen_text") or voice_text
+        top_badge = scene.get("top_badge") or ("HAH MASA?!" if idx == 1 else "FAKTA UNIK")
         raw_media = scene.get("media_path")
         media_path = Path(raw_media) if raw_media else None
         bg_color = scene.get("bg_color", "#0F172A")
@@ -309,8 +347,7 @@ async def render_video_job(
         srt_file = work_dir / f"voice_{idx}.srt"
         clip_file = work_dir / f"clip_{idx}.mp4"
 
-        # Tempo natural +0% seperti bercerita santai di @poltek.id
-        scene_rate = "+2%" if idx == 1 else "-1%"
+        scene_rate = "+6%" if idx == 1 else "+4%"
         scene_pitch = "+1Hz" if idx == 1 else "+0Hz"
 
         await synthesize_tts_with_retry(
@@ -321,8 +358,16 @@ async def render_video_job(
             pitch=scene_pitch,
         )
         spoken_dur = get_audio_duration(raw_audio)
-        await asyncio.to_thread(add_natural_breath_pause, raw_audio, audio_file, 0.25)
+        await asyncio.to_thread(add_natural_breath_pause, raw_audio, audio_file, 0.14)
         total_dur = get_audio_duration(audio_file)
+
+        badge_segments.append(
+            {
+                "badge": top_badge,
+                "start": running_offset,
+                "end": running_offset + total_dur,
+            }
+        )
 
         word_timings = extract_word_timestamps(srt_file, display_text, spoken_dur)
         for wt in word_timings:
@@ -391,14 +436,22 @@ async def render_video_job(
     )
 
     ass_path = work_dir / "subtitles.ass"
-    generate_karaoke_ass(all_word_timings, ass_path)
+    generate_layered_ass(all_word_timings, badge_segments, ass_path)
 
     final_mp4 = work_dir / "final_shorts.mp4"
     ass_escaped = str(ass_path.resolve()).replace("\\", "/").replace(":", "\\:")
+    total_video_sec = max(1.0, running_offset)
+
+    # Progress bar kuning emas berjalan mulus di bagian paling atas layar (tinggi 12px)
+    progress_overlay = (
+        f"[0:v]ass='{ass_escaped}'[v_sub];"
+        f"color=c=#FACC15:s={WIDTH}x12:r={FPS}:d={total_video_sec:.3f}[bar];"
+        f"[v_sub][bar]overlay=x='-W+(W*t/{total_video_sec:.3f})':y=0:shortest=1[v]"
+    )
 
     if bgm_path and bgm_path.exists():
         filter_complex = (
-            f"[0:v]ass='{ass_escaped}'[v];"
+            f"{progress_overlay};"
             f"[1:a]highpass=f=85,equalizer=f=3000:t=q:w=1.5:g=2.0,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180,asplit=2[voice_main][voice_sc];"
             f"[2:a]volume=0.22[bgm_raw];"
             f"[bgm_raw][voice_sc]sidechaincompress=threshold=0.03:ratio=5:attack=40:release=350[bgm_ducked];"
@@ -445,10 +498,10 @@ async def render_video_job(
                 str(concat_video),
                 "-i",
                 str(concat_voice),
-                "-vf",
-                f"ass='{ass_escaped}'",
+                "-filter_complex",
+                progress_overlay,
                 "-map",
-                "0:v",
+                "[v]",
                 "-map",
                 "1:a",
                 "-c:v",
