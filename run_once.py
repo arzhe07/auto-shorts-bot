@@ -15,19 +15,27 @@ def clean_topic_input(raw_topic: str) -> str:
     return re.sub(r"^/(buat|kutipan|ide|auto)\b\s*", "", raw_topic.strip(), flags=re.IGNORECASE).strip()
 
 
-def send_telegram_message(bot_token: str, chat_id: str, text: str) -> None:
+def send_telegram_message(bot_token: str, chat_id: str, text: str, retries: int = 3) -> None:
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    resp = requests.post(
-        url,
-        json={
-            "chat_id": chat_id,
-            "text": text,
-            "parse_mode": "HTML",
-        },
-        timeout=30,
-    )
-    if not resp.ok:
-        raise RuntimeError(f"Gagal mengirim pesan Telegram: HTTP {resp.status_code} - {resp.text}")
+    for attempt in range(1, retries + 1):
+        try:
+            resp = requests.post(
+                url,
+                json={
+                    "chat_id": chat_id,
+                    "text": text,
+                    "parse_mode": "HTML",
+                },
+                timeout=30,
+            )
+            if resp.ok:
+                return
+            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text}")
+        except Exception as exc:
+            print(f"[PERINGATAN] Kirim pesan Telegram percobaan {attempt} gagal: {exc}")
+            if attempt == retries:
+                raise RuntimeError(f"Gagal mengirim pesan Telegram setelah {retries}x percobaan: {exc}") from exc
+            time.sleep(2.5 * attempt)
 
 
 def send_video_with_retry(
@@ -57,10 +65,10 @@ def send_video_with_retry(
                 return
             raise RuntimeError(f"HTTP {resp.status_code}: {resp.text}")
         except Exception as exc:
-            print(f"[PERINGATAN] Pengiriman Telegram percobaan {attempt} gagal: {exc}")
+            print(f"[PERINGATAN] Pengiriman video Telegram percobaan {attempt} gagal: {exc}")
             if attempt == retries:
                 raise RuntimeError(f"Gagal mengirim video ke Telegram setelah {retries}x percobaan: {exc}") from exc
-            time.sleep(3.0 * attempt)
+            time.sleep(3.5 * attempt)
 
 
 async def main() -> None:
@@ -71,7 +79,6 @@ async def main() -> None:
     chat_id = os.environ["TELEGRAM_CHAT_ID"].strip()
     bot_token = os.environ["TELEGRAM_BOT_TOKEN"].strip()
 
-    # MODE 1: /ide -> Kirim 5 ide konten siap salin ke Telegram
     if raw_mode == "idea":
         print(f"[IDE] Mencari 5 ide konten viral | Filter: '{cleaned_input or 'Acak'}'")
         ideas = generate_viral_ideas(category_hint=cleaned_input, count=5)
@@ -87,17 +94,19 @@ async def main() -> None:
         print("[SUKSES] Daftar 5 ide berhasil dikirim ke Telegram.")
         return
 
-    # MODE 2: /auto -> Pilih 1 ide terbaik secara otomatis dan langsung render video
     if raw_mode == "auto":
         print(f"[AUTO] Mode Autopilot aktif | Filter: '{cleaned_input or 'Acak'}'")
         ideas = generate_viral_ideas(category_hint=cleaned_input, count=1)
         topic = ideas[0]["topic_command"]
         mode = "topic"
-        send_telegram_message(
-            bot_token,
-            chat_id,
-            f"🤖 <b>AUTOPILOT HAH! DIMULAI</b>\nTopik terpilih: <i>{topic}</i>\nSedang merender video (±1 menit)...",
-        )
+        try:
+            send_telegram_message(
+                bot_token,
+                chat_id,
+                f"🤖 <b>AUTOPILOT HAH! DIMULAI</b>\nTopik terpilih: <i>{topic}</i>\nSedang merender video (±1 menit)...",
+            )
+        except Exception as exc:
+            print(f"[INFO] Notifikasi awal dilewati karena koneksi reset: {exc}")
     else:
         topic = cleaned_input or "Rahasia kenapa tombol snooze alarm HP selalu disetel 9 menit dan bukan 10 menit"
         mode = "quote" if raw_mode == "quote" else "topic"
@@ -112,7 +121,12 @@ async def main() -> None:
         media_path = fetch_visual_for_scene(scene, assets_dir, prefer_ai_art=False)
         scene["media_path"] = str(media_path) if media_path else None
 
-    bgm_file = ensure_bgm_available(Path("bgm.mp3"))
+    try:
+        bgm_file = ensure_bgm_available(Path("bgm.mp3"))
+    except Exception as exc:
+        print(f"[PERINGATAN] BGM gagal diunduh ({exc}), melanjutkan render tanpa musik latar.")
+        bgm_file = None
+
     video_path = await render_video_job(scenes, job_dir, bgm_path=bgm_file)
 
     caption_text = (
