@@ -1,10 +1,16 @@
 import asyncio
+import os
 import re
 import subprocess
+import time
 from pathlib import Path
 import edge_tts
+from google import genai
+from google.genai import types
 
-VOICE = "id-ID-GadisNeural"
+GEMINI_TTS_MODEL = "gemini-3.8-flash-tts"
+GEMINI_VOICE_NAME = "Kore"
+FALLBACK_EDGE_VOICE = "id-ID-GadisNeural"
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 
 
@@ -35,13 +41,84 @@ def normalize_for_natural_tts(text: str) -> str:
     return cleaned
 
 
-async def synthesize_tts_with_retry(
+def synthesize_gemini_tts_sync(
+    text: str,
+    mp3_path: Path,
+    api_key: str,
+    is_hook: bool = False,
+    retries: int = 2,
+) -> bool:
+    spoken_text = normalize_for_natural_tts(text)
+    style_note = (
+        "Bercerita dalam bahasa Indonesia dengan nada kaget, antusias, dan memancing rasa penasaran seperti kreator video pendek viral."
+        if is_hook
+        else "Bercerita santai dalam bahasa Indonesia yang hangat, natural, dan akrab seperti menjelaskan fakta menarik ke teman."
+    )
+
+    client = genai.Client(api_key=api_key)
+    wav_temp = mp3_path.with_suffix(".wav")
+
+    for attempt in range(1, retries + 1):
+        try:
+            response = client.models.generate_content(
+                model=GEMINI_TTS_MODEL,
+                contents=f"{style_note}\n\n{spoken_text}",
+                config=types.GenerateContentConfig(
+                    response_modalities=["AUDIO"],
+                    speech_config=types.SpeechConfig(
+                        voice_config=types.VoiceConfig(
+                            prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                                voice_name=GEMINI_VOICE_NAME
+                            )
+                        )
+                    ),
+                ),
+            )
+            audio_bytes = None
+            for cand in response.candidates or []:
+                for part in cand.content.parts or []:
+                    if part.inline_data and part.inline_data.data:
+                        audio_bytes = part.inline_data.data
+                        break
+                if audio_bytes:
+                    break
+
+            if not audio_bytes or len(audio_bytes) < 1000:
+                raise ValueError("Audio inline_data kosong dari Gemini TTS.")
+
+            wav_temp.write_bytes(audio_bytes)
+            run_cmd(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    str(wav_temp),
+                    "-c:a",
+                    "libmp3lame",
+                    "-b:a",
+                    "192k",
+                    str(mp3_path),
+                ]
+            )
+            if wav_temp.exists():
+                wav_temp.unlink()
+            return mp3_path.exists() and mp3_path.stat().st_size > 1000
+        except Exception as exc:
+            print(f"[PERINGATAN] Gemini TTS percobaan {attempt} gagal: {exc}")
+            if wav_temp.exists():
+                wav_temp.unlink()
+            if attempt < retries:
+                time.sleep(2.0 * attempt)
+    return False
+
+
+async def synthesize_edge_fallback(
     text: str,
     audio_path: Path,
     vtt_path: Path,
-    voice: str = VOICE,
+    voice: str = FALLBACK_EDGE_VOICE,
     rate: str = "+4%",
-    pitch: str = "-5Hz",
+    pitch: str = "+0Hz",
     retries: int = 3,
 ) -> None:
     spoken_text = normalize_for_natural_tts(text)
@@ -63,7 +140,7 @@ async def synthesize_tts_with_retry(
             vtt_path.write_text(submaker.get_srt(), encoding="utf-8")
             if audio_path.exists() and audio_path.stat().st_size > 1000:
                 return
-            raise RuntimeError("File audio TTS terlalu kecil atau kosong.")
+            raise RuntimeError("File audio Edge-TTS kosong.")
         except Exception as exc:
             if attempt == retries:
                 raise RuntimeError(f"Gagal membuat audio TTS: {exc}") from exc
@@ -122,15 +199,15 @@ def extract_word_timestamps(
             words_data[idx]["word"] = sw
         return words_data
 
-    step = spoken_duration / len(screen_words)
-    return [
-        {
-            "word": w,
-            "start": i * step,
-            "end": (i + 1) * step,
-        }
-        for i, w in enumerate(screen_words)
-    ]
+    weights = [max(2, len(re.sub(r"[^\w]", "", w))) for w in screen_words]
+    total_weight = sum(weights)
+    cursor = 0.0
+    timed: list[dict] = []
+    for w, wt in zip(screen_words, weights):
+        seg_len = spoken_duration * (wt / total_weight)
+        timed.append({"word": w, "start": cursor, "end": cursor + seg_len})
+        cursor += seg_len
+    return timed
 
 
 def format_ass_time(seconds: float) -> str:
@@ -149,9 +226,6 @@ def generate_layered_ass(
     badge_segments: list[dict],
     ass_path: Path,
 ) -> None:
-    # Menggabungkan 2 lapisan grafis:
-    # 1. TopBadge: Kartu sorotan kuning emas di sepertiga atas layar (MarginV=230, Alignment=8)
-    # 2. PoltekBox: Subtitle karaoke kotak gelap di sepertiga bawah layar (MarginV=330, Alignment=2)
     header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -169,7 +243,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     events: list[str] = []
 
-    # Lapisan 1: Lencana sorotan atas per segmen
     for bseg in badge_segments:
         badge_txt = bseg["badge"].replace("{", "").replace("}", "").strip()
         if badge_txt:
@@ -177,7 +250,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 f"Dialogue: 1,{format_ass_time(bseg['start'])},{format_ass_time(bseg['end'])},TopBadge,,0,0,0,,{badge_txt}"
             )
 
-    # Lapisan 2: Subtitle karaoke bawah layar
     chunk_size = 3
     for i in range(0, len(word_timings), chunk_size):
         chunk = word_timings[i : i + chunk_size]
@@ -215,7 +287,6 @@ def build_scene_clip_sync(
     scene_index: int = 1,
 ) -> None:
     dur_str = f"{duration:.3f}"
-    # Grading sinematik + vignette gelap di pinggir layar agar teks makin kontras
     cinematic_grade = "eq=brightness=-0.02:contrast=1.12:saturation=1.16,vignette=PI/4.5,format=yuv420p"
 
     if media_path and media_path.exists():
@@ -250,25 +321,20 @@ def build_scene_clip_sync(
             return
         else:
             frames = max(45, int(round(duration * FPS)))
-            # 4 Variasi gerak kamera dinamis ala editor profesional
             mode_cam = scene_index % 4
             if mode_cam == 1:
-                # Punch-in cepat lalu zoom halus
                 zoom_expr = "if(lte(on,6),1.0+0.015*on,min(zoom+0.0008,1.18))"
                 x_expr = "iw/2-(iw/zoom/2)"
                 y_expr = "ih/2-(ih/zoom/2)"
             elif mode_cam == 2:
-                # Geser kamera dari kiri ke kanan (Pan Right)
                 zoom_expr = "1.15"
                 x_expr = f"(iw-iw/zoom)*(on/{frames})"
                 y_expr = "ih/2-(ih/zoom/2)"
             elif mode_cam == 3:
-                # Geser kamera dari kanan ke kiri (Pan Left)
                 zoom_expr = "1.15"
                 x_expr = f"(iw-iw/zoom)*(1-on/{frames})"
                 y_expr = "ih/2-(ih/zoom/2)"
             else:
-                # Zoom out dramatis
                 zoom_expr = "if(eq(on,1),1.18,max(zoom-0.0012,1.02))"
                 x_expr = "iw/2-(iw/zoom/2)"
                 y_expr = "ih/2-(ih/zoom/2)"
@@ -328,6 +394,7 @@ async def render_video_job(
     bgm_path: Path | None = None,
 ) -> Path:
     work_dir.mkdir(parents=True, exist_ok=True)
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     clip_paths: list[Path] = []
     audio_paths: list[Path] = []
     all_word_timings: list[dict] = []
@@ -347,16 +414,27 @@ async def render_video_job(
         srt_file = work_dir / f"voice_{idx}.srt"
         clip_file = work_dir / f"clip_{idx}.mp4"
 
-        scene_rate = "+6%" if idx == 1 else "+4%"
-        scene_pitch = "+1Hz" if idx == 1 else "+0Hz"
+        used_gemini_tts = False
+        if gemini_key:
+            used_gemini_tts = await asyncio.to_thread(
+                synthesize_gemini_tts_sync,
+                voice_text,
+                raw_audio,
+                gemini_key,
+                idx == 1,
+            )
 
-        await synthesize_tts_with_retry(
-            voice_text,
-            raw_audio,
-            srt_file,
-            rate=scene_rate,
-            pitch=scene_pitch,
-        )
+        if not used_gemini_tts:
+            scene_rate = "+6%" if idx == 1 else "+4%"
+            scene_pitch = "+1Hz" if idx == 1 else "+0Hz"
+            await synthesize_edge_fallback(
+                voice_text,
+                raw_audio,
+                srt_file,
+                rate=scene_rate,
+                pitch=scene_pitch,
+            )
+
         spoken_dur = get_audio_duration(raw_audio)
         await asyncio.to_thread(add_natural_breath_pause, raw_audio, audio_file, 0.14)
         total_dur = get_audio_duration(audio_file)
@@ -442,7 +520,6 @@ async def render_video_job(
     ass_escaped = str(ass_path.resolve()).replace("\\", "/").replace(":", "\\:")
     total_video_sec = max(1.0, running_offset)
 
-    # Progress bar kuning emas berjalan mulus di bagian paling atas layar (tinggi 12px)
     progress_overlay = (
         f"[0:v]ass='{ass_escaped}'[v_sub];"
         f"color=c=#FACC15:s={WIDTH}x12:r={FPS}:d={total_video_sec:.3f}[bar];"
